@@ -37,7 +37,8 @@ public sealed class WindowsGuardCoordinator : IDisposable
     private readonly DpapiSecureStore _secure;
     private readonly SettingsStore _settings;
     private readonly MonthlyTrafficStore _traffic;
-    private readonly DirectHttpTransport _transport = new();
+    private readonly DirectHttpTransport _transport = new(bindToPhysicalNic: true);
+    private readonly DirectHttpTransport _systemTransport = new(bindToPhysicalNic: false);
     private readonly HandoverEngine _handover = new();
     private readonly SemaphoreSlim _mutex = new(1, 1);
 
@@ -116,7 +117,7 @@ public sealed class WindowsGuardCoordinator : IDisposable
     {
         var jar = new PortalCookieJar();
         jar.RestoreFromJson(_secure.LoadSelfCookies());
-        return new XtuSelfServiceClient(_transport, jar);
+        return new XtuSelfServiceClient(new FallbackHttpTransport(_transport, _systemTransport), jar);
     }
 
     private void PersistSelfCookies(XtuSelfServiceClient client)
@@ -200,16 +201,16 @@ public sealed class WindowsGuardCoordinator : IDisposable
                     return Publish(GuardUiState.OFFLINE, "未检测到校园网卡", "请确认网线或 XTU-STUDENT Wi-Fi 已连接", nic);
 
                 var portal = new PortalClient(_transport);
-                var res = portal.Probe(localIpv4: nic.Ipv4, verifyCampusIfOnline: true);
-                var proxyNote = nic.VpnOrProxyActive ? " · 已穿透系统代理" : "";
+                var res = portal.Probe(networkContext: nic.ToCampusContext(), verifyCampusIfOnline: true);
+                var profileTag = !string.IsNullOrWhiteSpace(nic.ProfileName) ? $" · {nic.ProfileName}" : "";
                 return res.Status switch
                 {
                     ProbeStatus.XTU_ONLINE =>
-                        Publish(GuardUiState.ONLINE, "湘大校园网已连通", $"{nic.Name} ({nic.Ipv4}) 畅通{proxyNote}", nic),
+                        Publish(GuardUiState.ONLINE, "湘大校园网已连通", $"{nic.Name} ({nic.Ipv4}){profileTag} 外网畅通", nic),
                     ProbeStatus.EXTERNAL_WIFI_ONLINE =>
-                        Publish(GuardUiState.EXTERNAL_WIFI, "非湘大校园网", "当前连的是校外网络或手机热点，保持静默", nic),
+                        Publish(GuardUiState.EXTERNAL_WIFI, "非湘大校园网", string.IsNullOrWhiteSpace(res.Detail) ? "当前连的是校外网络或手机热点，保持静默" : res.Detail, nic),
                     ProbeStatus.XTU_PORTAL_REQUIRED =>
-                        Publish(GuardUiState.PORTAL_REQUIRED, "湘大校园网 · 待登录", $"点一下「一键连网」即可上网{proxyNote}", nic),
+                        Publish(GuardUiState.PORTAL_REQUIRED, "湘大校园网 · 待登录", $"点一下「一键连网」即可上网{profileTag}", nic),
                     ProbeStatus.OTHER_PORTAL =>
                         Publish(GuardUiState.EXTERNAL_WIFI, "校外认证网络", "检测到非湘大认证门户，保持静默", nic),
                     _ =>
@@ -374,11 +375,11 @@ public sealed class WindowsGuardCoordinator : IDisposable
             if (nic is null)
                 return new ConnectOutcome(Publish(GuardUiState.OFFLINE, "未检测到校园网卡", "请先连接网线或 XTU-STUDENT Wi-Fi", null));
 
-            Publish(GuardUiState.WORKING, "正在检测校园网...", nic.VpnOrProxyActive ? "已绕过系统代理直连物理网卡" : "正在探测认证状态", nic);
+            Publish(GuardUiState.WORKING, "正在检测校园网...", "正在直连物理网卡探测认证状态", nic);
 
             var jar = new PortalCookieJar();
             var portal = new PortalClient(_transport, jar);
-            var probe = await Task.Run(() => portal.Probe(localIpv4: nic.Ipv4, verifyCampusIfOnline: true));
+            var probe = await Task.Run(() => portal.Probe(networkContext: nic.ToCampusContext(), verifyCampusIfOnline: true));
 
             if (probe.Status == ProbeStatus.XTU_ONLINE)
             {
@@ -442,7 +443,7 @@ public sealed class WindowsGuardCoordinator : IDisposable
 
             var jar = new PortalCookieJar();
             var portal = new PortalClient(_transport, jar);
-            var probe = await Task.Run(() => portal.Probe(localIpv4: nic.Ipv4, verifyCampusIfOnline: true));
+            var probe = await Task.Run(() => portal.Probe(networkContext: nic.ToCampusContext(), verifyCampusIfOnline: true));
             if (probe.Status == ProbeStatus.XTU_ONLINE)
                 return Publish(GuardUiState.ONLINE, "湘大校园网已连通", "外网探测通过", nic);
             if (probe.Status != ProbeStatus.XTU_PORTAL_REQUIRED)
@@ -591,7 +592,7 @@ public sealed class WindowsGuardCoordinator : IDisposable
         foreach (var w in waits)
         {
             await Task.Delay(w);
-            var verify = await Task.Run(() => portal.Probe(localIpv4: nic.Ipv4, verifyCampusIfOnline: true));
+            var verify = await Task.Run(() => portal.Probe(networkContext: nic.ToCampusContext(), verifyCampusIfOnline: true));
             if (verify.Status == ProbeStatus.XTU_ONLINE)
             {
                 _settings.AppendMaskedLog("认证成功并通过外网校验", creds.StudentId, creds.Password);
@@ -646,6 +647,7 @@ public sealed class WindowsGuardCoordinator : IDisposable
         NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
         _traffic.FlushAndMarkOffline(DirectHttpTransport.DetectActivePhysicalNic());
         _transport.Dispose();
+        _systemTransport.Dispose();
         _mutex.Dispose();
     }
 }

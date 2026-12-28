@@ -7,6 +7,21 @@ using XtuNetGuard.Core.Util;
 namespace XtuNetGuard.Core.Protocol;
 
 /// <summary>
+/// Physical network metadata passed to <see cref="PortalClient.Probe"/> so Windows/desktop clients
+/// can accurately distinguish real XTU campus networks from mobile hotspots and home/external Wi-Fi.
+/// </summary>
+public sealed record CampusNetworkContext(
+    string LocalIpv4 = "",
+    bool IsMetered = false,
+    bool IsWifi = false,
+    string ProfileName = "",
+    string GatewayIpv4 = "",
+    IReadOnlyList<string>? DnsServers = null,
+    int PrefixLength = 0,
+    string DnsSuffix = ""
+);
+
+/// <summary>
 /// Xiangtan University Ruijie v5 Portal Client (exact protocol parity with Android PortalClient).
 /// </summary>
 public sealed class PortalClient
@@ -76,14 +91,78 @@ public sealed class PortalClient
         return null;
     }
 
+    public static bool IsFakeOrVirtualIp(string? ipv4)
+    {
+        var ip = (ipv4 ?? "").Trim();
+        if (string.IsNullOrEmpty(ip)) return true;
+        if (ip.StartsWith("169.254.", StringComparison.Ordinal)) return true;
+        if (ip.StartsWith("127.", StringComparison.Ordinal)) return true;
+        if (ip.StartsWith("0.", StringComparison.Ordinal)) return true;
+        // RFC 2544 benchmarking / TUN Fake-IP subnet (198.18.0.0/15)
+        if (ip.StartsWith("198.18.", StringComparison.Ordinal) || ip.StartsWith("198.19.", StringComparison.Ordinal)) return true;
+        return false;
+    }
+
+    public static bool IsXtuProfileName(string? profileName)
+    {
+        var name = (profileName ?? "").Trim();
+        if (string.IsNullOrEmpty(name)) return false;
+        if (name.StartsWith("XTU", StringComparison.OrdinalIgnoreCase)) return true;
+        if (name.Equals("eduroam", StringComparison.OrdinalIgnoreCase)) return true;
+        if (name.Contains("xtu.edu.cn", StringComparison.OrdinalIgnoreCase)) return true;
+        if (name.Contains("湘潭大学", StringComparison.Ordinal) || name.Contains("湘大校园", StringComparison.Ordinal)) return true;
+        return false;
+    }
+
+    public static bool HasXtuCampusDns(CampusNetworkContext ctx)
+    {
+        if (!string.IsNullOrWhiteSpace(ctx.DnsSuffix) &&
+            ctx.DnsSuffix.Contains("xtu.edu.cn", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (ctx.DnsServers is null) return false;
+        return ctx.DnsServers.Any(d => !string.IsNullOrWhiteSpace(d) && d.Trim().StartsWith("202.197.", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Identifies phone hotspots and portable tethered networks that Windows does NOT always flag as Metered
+    /// (for example Android 13-15 Wi-Fi hotspots assigning 10.x.x.x/24 where Gateway == DNS).
+    /// </summary>
+    public static bool IsLikelyMobileHotspot(CampusNetworkContext ctx)
+    {
+        if (ctx.IsMetered) return true;
+        if (IsXtuProfileName(ctx.ProfileName)) return false;
+
+        var ip = (ctx.LocalIpv4 ?? "").Trim();
+        if (ip.StartsWith("172.20.10.", StringComparison.Ordinal)) return true; // iOS Personal Hotspot
+        if (ip.StartsWith("192.168.43.", StringComparison.Ordinal) ||
+            ip.StartsWith("192.168.42.", StringComparison.Ordinal) ||
+            ip.StartsWith("192.168.137.", StringComparison.Ordinal))
+            return true; // Android hotspot / USB tether / Windows Mobile Hotspot
+
+        // Android 13-15 hotspot (and small portable routers): 10.x.x.x/24 where the phone is both GW and sole IPv4 DNS
+        if (ip.StartsWith("10.", StringComparison.Ordinal) &&
+            ctx.PrefixLength == 24 &&
+            !string.IsNullOrWhiteSpace(ctx.GatewayIpv4) &&
+            ctx.DnsServers is not null)
+        {
+            var realDns = ctx.DnsServers
+                .Select(d => d.Trim())
+                .Where(d => !string.IsNullOrEmpty(d) && !IsFakeOrVirtualIp(d))
+                .ToList();
+            if (realDns.Count > 0 && realDns.All(d => d.Equals(ctx.GatewayIpv4.Trim(), StringComparison.Ordinal)))
+                return true;
+        }
+
+        return false;
+    }
+
     public static bool IsLikelyXtuCampusSubnet(string ipv4, bool isMetered = false)
     {
         if (isMetered) return false;
         var ip = (ipv4 ?? "").Trim();
-        if (string.IsNullOrEmpty(ip)) return false;
+        if (IsFakeOrVirtualIp(ip)) return false;
         if (ip.StartsWith("192.168.", StringComparison.Ordinal)) return false;
         if (ip.StartsWith("172.20.10.", StringComparison.Ordinal)) return false;
-        if (ip.StartsWith("169.254.", StringComparison.Ordinal)) return false;
         if (ip.StartsWith("10.", StringComparison.Ordinal) || ip.StartsWith("202.197.", StringComparison.Ordinal)) return true;
         if (ip.StartsWith("172.", StringComparison.Ordinal))
         {
@@ -98,8 +177,10 @@ public sealed class PortalClient
         IEnumerable<string>? urls = null,
         string localIpv4 = "",
         bool isMetered = false,
-        bool verifyCampusIfOnline = true)
+        bool verifyCampusIfOnline = true,
+        CampusNetworkContext? networkContext = null)
     {
+        var ctx = networkContext ?? new CampusNetworkContext(LocalIpv4: localIpv4, IsMetered: isMetered);
         var lastError = "";
         foreach (var url in urls ?? ProbeUrls)
         {
@@ -154,7 +235,7 @@ public sealed class PortalClient
                 return new ProbeResult(ProbeStatus.XTU_PORTAL_REQUIRED, url, target, string.IsNullOrWhiteSpace(relQs) ? null : relQs, resp.StatusCode, "Inline eportal/index.jsp detected");
             }
 
-            // Case 3: Internet reachable -> verify whether this is XTU campus network
+            // Case 3: Internet reachable -> rigorously verify whether this is XTU campus network
             var internetOk = (url.EndsWith("connecttest.txt", StringComparison.Ordinal) && resp.StatusCode == 200 && body.Contains(ExpectMsftBody, StringComparison.Ordinal)) ||
                              (!url.EndsWith("connecttest.txt", StringComparison.Ordinal) && !url.Contains("123.123.123.123", StringComparison.Ordinal) &&
                               (resp.StatusCode == 204 || (resp.StatusCode == 200 && string.IsNullOrWhiteSpace(body))));
@@ -163,18 +244,88 @@ public sealed class PortalClient
             {
                 if (!verifyCampusIfOnline)
                     return new ProbeResult(ProbeStatus.XTU_ONLINE, url, HttpStatus: resp.StatusCode, Detail: "Online probe OK");
-                if (isMetered)
-                    return new ProbeResult(ProbeStatus.EXTERNAL_WIFI_ONLINE, url, HttpStatus: resp.StatusCode, Detail: "检测到手机热点/按流量计费网络，非湘大校园网");
-                if (!string.IsNullOrWhiteSpace(localIpv4) && !IsLikelyXtuCampusSubnet(localIpv4, isMetered))
-                    return new ProbeResult(ProbeStatus.EXTERNAL_WIFI_ONLINE, url, HttpStatus: resp.StatusCode, Detail: "当前为校外普通网络，非湘大校园网");
 
-                return IsXtuPortalReachable()
-                    ? new ProbeResult(ProbeStatus.XTU_ONLINE, url, HttpStatus: resp.StatusCode, Detail: "湘大校园网已连通，外网畅通")
-                    : new ProbeResult(ProbeStatus.EXTERNAL_WIFI_ONLINE, url, HttpStatus: resp.StatusCode, Detail: "已连入校外网络，无法直连湘大门户");
+                return VerifyOnlineIsXtuCampus(ctx, url, resp.StatusCode);
             }
         }
 
         return new ProbeResult(ProbeStatus.OFFLINE, Detail: string.IsNullOrWhiteSpace(lastError) ? "网络探测不可达" : lastError);
+    }
+
+    private ProbeResult VerifyOnlineIsXtuCampus(CampusNetworkContext ctx, string probeUrl, int httpStatus)
+    {
+        // 1. Metered connection -> never campus
+        if (ctx.IsMetered)
+            return new ProbeResult(ProbeStatus.EXTERNAL_WIFI_ONLINE, probeUrl, HttpStatus: httpStatus, Detail: "检测到按流量计费网络/手机热点，非湘大校园网");
+
+        // 2. Explicit XTU Wi-Fi/profile name (e.g. XTU-STUDENT, XTU-FREE, eduroam)
+        if (IsXtuProfileName(ctx.ProfileName))
+        {
+            return IsXtuPortalReachable()
+                ? new ProbeResult(ProbeStatus.XTU_ONLINE, probeUrl, HttpStatus: httpStatus, Detail: $"湘大校园网已连通（{ctx.ProfileName.Trim()}）")
+                : new ProbeResult(ProbeStatus.EXTERNAL_WIFI_ONLINE, probeUrl, HttpStatus: httpStatus, Detail: "无法直连湘大门户，请检查校园网连接");
+        }
+
+        // 3. Mobile hotspot fingerprint (iOS 172.20.10.x, Android 192.168.43.x / 10.x.x.x/24 with GW==DNS)
+        if (IsLikelyMobileHotspot(ctx))
+        {
+            var label = string.IsNullOrWhiteSpace(ctx.ProfileName) ? "手机热点或便携共享网络" : $"「{ctx.ProfileName.Trim()}」";
+            return new ProbeResult(ProbeStatus.EXTERNAL_WIFI_ONLINE, probeUrl, HttpStatus: httpStatus, Detail: $"当前连接{label}，非湘大校园网");
+        }
+
+        // 4. Wi-Fi connected to a non-XTU SSID (e.g. phone hotspot, home Wi-Fi, cafe Wi-Fi):
+        //    Only accept as campus if campus DNS or XTU private intranet 172.16.0.32 proves it's behind XTU campus LAN (e.g. dorm router).
+        if (ctx.IsWifi && !string.IsNullOrWhiteSpace(ctx.ProfileName))
+        {
+            if ((HasXtuCampusDns(ctx) || IsXtuIntranetReachable()) && IsXtuPortalReachable())
+                return new ProbeResult(ProbeStatus.XTU_ONLINE, probeUrl, HttpStatus: httpStatus, Detail: $"湘大校园网已连通（经由 {ctx.ProfileName.Trim()}）");
+
+            return new ProbeResult(ProbeStatus.EXTERNAL_WIFI_ONLINE, probeUrl, HttpStatus: httpStatus, Detail: $"当前连接「{ctx.ProfileName.Trim()}」，非湘大校园网");
+        }
+
+        // 5. Wired Ethernet or unnamed adapter:
+        //    Home/office LANs (192.168.* etc.) must prove XTU intranet reachability (supports dorm NAT routers while rejecting home LANs).
+        if (!string.IsNullOrWhiteSpace(ctx.LocalIpv4) && !IsLikelyXtuCampusSubnet(ctx.LocalIpv4, ctx.IsMetered))
+        {
+            if ((HasXtuCampusDns(ctx) || IsXtuIntranetReachable()) && IsXtuPortalReachable())
+                return new ProbeResult(ProbeStatus.XTU_ONLINE, probeUrl, HttpStatus: httpStatus, Detail: "湘大校园网已连通（经由宿舍路由器）");
+
+            return new ProbeResult(ProbeStatus.EXTERNAL_WIFI_ONLINE, probeUrl, HttpStatus: httpStatus, Detail: "当前为校外普通网络，非湘大校园网");
+        }
+
+        // 6. Wired campus subnet (172.16-31.*, 202.197.*, or non-hotspot 10.*): verify direct portal reachability
+        return IsXtuPortalReachable()
+            ? new ProbeResult(ProbeStatus.XTU_ONLINE, probeUrl, HttpStatus: httpStatus, Detail: "湘大校园网已连通，外网畅通")
+            : new ProbeResult(ProbeStatus.EXTERNAL_WIFI_ONLINE, probeUrl, HttpStatus: httpStatus, Detail: "已连入校外网络，无法直连湘大门户");
+    }
+
+    /// <summary>
+    /// Verifies physical reachability of XTU's private campus intranet portal IP (172.16.0.32).
+    /// Unreachable from any off-campus network (phone hotspots, home broadband, cafes).
+    /// </summary>
+    public bool IsXtuIntranetReachable()
+    {
+        try
+        {
+            const string url = "http://172.16.0.32/";
+            var resp = _transport.Execute(new HttpRequest("GET", url, BaseHeaders(url), TimeoutMs: 1_100, FollowRedirects: false));
+            var loc = resp.FirstHeader("Location") ?? "";
+            var body = resp.Body ?? "";
+            if (PortalAllowList.IsAllowedUrl(loc) || loc.Contains("eportal", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (body.Contains("zz.xtu.edu.cn", StringComparison.OrdinalIgnoreCase) ||
+                body.Contains("eportal", StringComparison.OrdinalIgnoreCase) ||
+                body.Contains("sam-sso", StringComparison.OrdinalIgnoreCase) ||
+                body.Contains("cas-sso", StringComparison.OrdinalIgnoreCase) ||
+                body.Contains("xtu.edu.cn", StringComparison.OrdinalIgnoreCase) ||
+                body.Contains("湘潭大学", StringComparison.Ordinal))
+                return true;
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public bool IsXtuPortalReachable(string? overrideBase = null)

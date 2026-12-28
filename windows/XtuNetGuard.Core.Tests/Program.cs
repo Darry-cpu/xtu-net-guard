@@ -146,5 +146,115 @@ Check("ReleaseUpdateParser compares semver and picks Windows zip asset", () =>
     AssertEq(true, info.DownloadUrl.EndsWith("win.zip"));
 });
 
+Console.WriteLine("=== 3. Windows Campus Network Detection Matrix Tests ===");
+
+Check("Android 13-15 phone hotspot (10.35.99.229/24, GW==DNS, non-XTU SSID) is rejected as EXTERNAL_WIFI_ONLINE", () =>
+{
+    var mock = new MockTransport(url => url.Contains("connecttest.txt")
+        ? new HttpResponse(200, new(), PortalClient.ExpectMsftBody)
+        : url.Contains("172.16.0.32")
+            ? throw new TimeoutException("unreachable")
+            : new HttpResponse(200, new(), """{"code":200,"data":"https://zz.xtu.edu.cn/cas-sso"}"""));
+    var client = new PortalClient(mock);
+    var ctx = new CampusNetworkContext(
+        LocalIpv4: "10.35.99.229",
+        IsMetered: false,
+        IsWifi: true,
+        ProfileName: "OPPO Find X9s Pro  15",
+        GatewayIpv4: "10.35.99.243",
+        DnsServers: ["10.35.99.243"],
+        PrefixLength: 24);
+    var res = client.Probe(networkContext: ctx, verifyCampusIfOnline: true);
+    AssertEq(ProbeStatus.EXTERNAL_WIFI_ONLINE, res.Status, "Android hotspot must NOT be treated as XTU");
+});
+
+Check("External home/cafe Wi-Fi with non-XTU SSID (even on 10.x or 172.16.x) is rejected when 172.16.0.32 unreachable", () =>
+{
+    var mock = new MockTransport(url => url.Contains("connecttest.txt")
+        ? new HttpResponse(200, new(), PortalClient.ExpectMsftBody)
+        : url.Contains("172.16.0.32")
+            ? throw new TimeoutException("unreachable")
+            : new HttpResponse(200, new(), """{"code":200,"data":"https://zz.xtu.edu.cn/cas-sso"}"""));
+    var client = new PortalClient(mock);
+    var ctx = new CampusNetworkContext(
+        LocalIpv4: "172.16.5.42",
+        IsMetered: false,
+        IsWifi: true,
+        ProfileName: "Starbucks_5G",
+        GatewayIpv4: "172.16.5.1",
+        DnsServers: ["223.5.5.5"],
+        PrefixLength: 24);
+    var res = client.Probe(networkContext: ctx, verifyCampusIfOnline: true);
+    AssertEq(ProbeStatus.EXTERNAL_WIFI_ONLINE, res.Status, "External Wi-Fi must NOT be treated as XTU");
+});
+
+Check("Real XTU-STUDENT Wi-Fi is recognized as XTU_ONLINE when direct portal is reachable", () =>
+{
+    var mock = new MockTransport(url => url.Contains("connecttest.txt")
+        ? new HttpResponse(200, new(), PortalClient.ExpectMsftBody)
+        : new HttpResponse(200, new(), """{"code":200,"data":"https://zz.xtu.edu.cn/cas-sso"}"""));
+    var client = new PortalClient(mock);
+    var ctx = new CampusNetworkContext(
+        LocalIpv4: "172.25.224.47",
+        IsMetered: false,
+        IsWifi: true,
+        ProfileName: "XTU-STUDENT",
+        GatewayIpv4: "172.25.224.1",
+        DnsServers: ["202.197.224.2"],
+        PrefixLength: 20);
+    var res = client.Probe(networkContext: ctx, verifyCampusIfOnline: true);
+    AssertEq(ProbeStatus.XTU_ONLINE, res.Status, "XTU-STUDENT should be XTU_ONLINE");
+});
+
+Check("Dorm Wi-Fi router behind XTU wall port (192.168.1.x) is recognized when 172.16.0.32 responds as XTU", () =>
+{
+    var mock = new MockTransport(url => url.Contains("connecttest.txt")
+        ? new HttpResponse(200, new(), PortalClient.ExpectMsftBody)
+        : url.Contains("172.16.0.32")
+            ? new HttpResponse(302, new() { ["Location"] = ["https://zz.xtu.edu.cn/eportal/index.jsp"] })
+            : new HttpResponse(200, new(), """{"code":200,"data":"https://zz.xtu.edu.cn/cas-sso"}"""));
+    var client = new PortalClient(mock);
+    var ctx = new CampusNetworkContext(
+        LocalIpv4: "192.168.1.105",
+        IsMetered: false,
+        IsWifi: true,
+        ProfileName: "Dorm402_5G",
+        GatewayIpv4: "192.168.1.1",
+        DnsServers: ["192.168.1.1"],
+        PrefixLength: 24);
+    var res = client.Probe(networkContext: ctx, verifyCampusIfOnline: true);
+    AssertEq(ProbeStatus.XTU_ONLINE, res.Status, "Dorm router reaching 172.16.0.32 should be XTU_ONLINE");
+});
+
+Check("XTU Dorm Wired Ethernet (172.17.28.85, ProfileName='网络') is recognized as XTU_ONLINE", () =>
+{
+    var mock = new MockTransport(url => url.Contains("connecttest.txt")
+        ? new HttpResponse(200, new(), PortalClient.ExpectMsftBody)
+        : new HttpResponse(200, new(), """{"code":200,"data":"https://zz.xtu.edu.cn/cas-sso"}"""));
+    var client = new PortalClient(mock);
+    var ctx = new CampusNetworkContext(
+        LocalIpv4: "172.17.28.85",
+        IsMetered: false,
+        IsWifi: false,
+        ProfileName: "网络",
+        GatewayIpv4: "172.17.28.1",
+        DnsServers: ["202.197.224.2"],
+        PrefixLength: 22);
+    var res = client.Probe(networkContext: ctx, verifyCampusIfOnline: true);
+    AssertEq(ProbeStatus.XTU_ONLINE, res.Status, "Dorm wired Ethernet should be XTU_ONLINE");
+});
+
+Check("TUN Fake-IP 198.18.0.1 is flagged as virtual/fake IP", () =>
+{
+    AssertEq(true, PortalClient.IsFakeOrVirtualIp("198.18.0.1"));
+    AssertEq(true, PortalClient.IsFakeOrVirtualIp("198.19.12.34"));
+    AssertEq(false, PortalClient.IsLikelyXtuCampusSubnet("198.18.0.1"));
+});
+
 Console.WriteLine($"\nSummary: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
+
+sealed class MockTransport(Func<string, HttpResponse> handler) : IHttpTransport
+{
+    public HttpResponse Execute(HttpRequest request) => handler(request.Url);
+}

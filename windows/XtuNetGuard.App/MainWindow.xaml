@@ -1,0 +1,386 @@
+<Window x:Class="XtuNetGuard.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="XTU Net Guard"
+        Width="880" Height="660"
+        MinWidth="760" MinHeight="580"
+        WindowStyle="SingleBorderWindow"
+        ResizeMode="CanResize"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource XtuBg}"
+        FontFamily="Microsoft YaHei UI, Segoe UI">
+
+    <!-- Eliminates the gray native Win32 titlebar while preserving native Windows 11 rounded corners, shadow & Snap! -->
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="66"
+                            ResizeBorderThickness="6"
+                            GlassFrameThickness="0"
+                            CornerRadius="12"
+                            UseAeroCaptionButtons="False"/>
+    </shell:WindowChrome.WindowChrome>
+
+    <Border x:Name="RootFrameBorder" Background="{DynamicResource XtuBg}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="68"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- Unified Seamless Custom Titlebar (No gray bar, draggable anywhere on empty space!) -->
+            <Grid Grid.Row="0" Margin="26,0,18,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0" Width="38" Height="38" CornerRadius="11" Background="White"
+                        VerticalAlignment="Center" BorderBrush="{DynamicResource XtuStroke}" BorderThickness="1" Padding="2">
+                    <Image Source="pack://application:,,,/Assets/brand_logo.png" Stretch="Uniform"/>
+                </Border>
+
+                <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" Orientation="Horizontal">
+                    <TextBlock Text="XTU Net Guard" FontSize="17.5" FontWeight="Bold"
+                               Foreground="{DynamicResource XtuTextPrimary}" VerticalAlignment="Center"/>
+                    <Border Margin="10,0,0,0" CornerRadius="10" Background="{DynamicResource XtuPrimarySoft}"
+                            Padding="9,3" VerticalAlignment="Center">
+                        <TextBlock Text="湘大校园网" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource XtuPrimary}"/>
+                    </Border>
+                </StackPanel>
+
+                <!-- Crisp Vector Utility + Window Control Buttons -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <!-- Help Guide (?) -->
+                    <Button x:Name="BtnHelpGuide" ToolTip="新手 3 步使用引导" Margin="0,0,4,0"
+                            Style="{StaticResource ChromeIconButton}" Click="BtnHelpGuide_Click">
+                        <Path Width="16" Height="16" Stretch="Uniform" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8 8,3.59 8,8 -3.59,8 -8,8zM11,16h2v2h-2zM12.61,6.04c-2.06,-0.3 -3.88,0.97 -4.43,2.79 -0.18,0.58 0.26,1.17 0.87,1.17h0.2c0.41,0 0.74,-0.29 0.88,-0.67 0.32,-0.89 1.27,-1.5 2.3,-1.28 0.95,0.2 1.65,1.13 1.57,2.1 -0.1,1.34 -1.62,1.63 -2.45,2.88 -0.25,0.38 -0.45,1.02 -0.45,1.97h2c0,-0.66 0.22,-1.13 0.64,-1.59 0.96,-0.91 2.26,-1.65 1.99,-3.56 -0.24,-1.74 -1.61,-3.21 -3.35,-3.47z"/>
+                    </Button>
+
+                    <!-- Theme Toggle (Crisp Vector Sun / Moon) -->
+                    <Button x:Name="BtnToggleTheme" ToolTip="切换浅色 / 深色主题" Margin="0,0,8,0"
+                            Style="{StaticResource ChromeIconButton}" Click="BtnToggleTheme_Click">
+                        <Path x:Name="IconThemeGlyph" Width="15" Height="15" Stretch="Uniform"
+                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M12,3a9,9 0 1,0 9,9c0,-0.46 -0.04,-0.92 -0.1,-1.36a5.389,5.389 0 0,1 -4.4,2.26 5.403,5.403 0 0,1 -3.14,-9.8c-0.44,-0.06 -0.9,-0.1 -1.36,-0.1z"/>
+                    </Button>
+
+                    <!-- Subtle Vertical Hairline Divider -->
+                    <Border Width="1" Height="16" Background="{DynamicResource XtuStroke}" Margin="0,0,8,0"/>
+
+                    <!-- Minimize -->
+                    <Button ToolTip="最小化" Margin="0,0,3,0" Style="{StaticResource ChromeIconButton}" Click="BtnWinMinimize_Click">
+                        <Path Width="11" Height="11" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M1,6 L11,6"/>
+                    </Button>
+
+                    <!-- Maximize / Restore -->
+                    <Button x:Name="BtnWinMax" ToolTip="最大化 / 还原" Margin="0,0,3,0" Style="{StaticResource ChromeIconButton}" Click="BtnWinMaximize_Click">
+                        <Path Width="10" Height="10" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.5" Data="M2,1 H9 A1,1 0 0 1 10,2 V9 A1,1 0 0 1 9,10 H2 A1,1 0 0 1 1,9 V2 A1,1 0 0 1 2,1 Z"/>
+                    </Button>
+
+                    <!-- Close / Hide to Tray -->
+                    <Button ToolTip="最小化到托盘 / 关闭" Style="{StaticResource ChromeCloseButton}" Click="BtnWinClose_Click">
+                        <Path Width="10" Height="10" Stretch="Uniform" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M1,1 L10,10 M10,1 L1,10"/>
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!-- Animated Tab Content Host -->
+            <Grid Grid.Row="1">
+                <!-- TAB 0: HOME BENTO DASHBOARD -->
+                <ScrollViewer x:Name="TabHome" VerticalScrollBarVisibility="Auto" Padding="26,6,26,104">
+                    <StackPanel>
+                        <!-- Horizontal Hero Status Card -->
+                        <Border CornerRadius="24" Background="{DynamicResource XtuCard}"
+                                BorderBrush="{DynamicResource XtuStroke}" BorderThickness="1" Padding="30,28">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <!-- Glowing Layered Status Orb with Crisp White Wi-Fi Vector -->
+                                <Grid Grid.Column="0" Width="112" Height="112">
+                                    <Ellipse x:Name="OrbOuter" Width="112" Height="112" Fill="{DynamicResource XtuStatusIdleSoft}"/>
+                                    <Ellipse x:Name="OrbMid" Width="92" Height="92" Fill="{DynamicResource XtuStatusIdleSoft}" Opacity="0.85"/>
+                                    <Ellipse x:Name="OrbInner" Width="74" Height="74" Fill="{DynamicResource XtuStatusIdle}"/>
+                                    <Path Width="34" Height="34" Stretch="Uniform" Fill="White"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                                          Data="M12,4.5C7.3,4.5 3.1,6.4 0.2,9.5l1.9,1.9C4.5,8.9 8.1,7.3 12,7.3s7.5,1.6 9.9,4.1l1.9,-1.9C20.9,6.4 16.7,4.5 12,4.5zM12,10.2c-2.7,0 -5.2,1.1 -7,2.9l1.9,1.9c1.3,-1.3 3.1,-2.1 5.1,-2.1s3.8,0.8 5.1,2.1l1.9,-1.9C17.2,11.3 14.7,10.2 12,10.2zM12,15.8c-1.2,0 -2.2,1 -2.2,2.2s1,2.2 2.2,2.2 2.2,-1 2.2,-2.2S13.2,15.8 12,15.8z"/>
+                                </Grid>
+
+                                <StackPanel Grid.Column="1" Margin="26,0,22,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="TxtHeroTitle" Text="正在检查网络..." FontSize="25" FontWeight="Bold"
+                                               Foreground="{DynamicResource XtuTextPrimary}"/>
+                                    <TextBlock x:Name="TxtHeroSub" Text="绕过系统代理直连校园网关 · 守护主力电脑"
+                                               Margin="0,6,0,0" FontSize="13.5" Foreground="{DynamicResource XtuTextSecondary}" TextWrapping="Wrap"/>
+                                    <Border x:Name="PillHeroBadge" Margin="0,12,0,0" HorizontalAlignment="Left"
+                                            CornerRadius="12" Background="{DynamicResource XtuStatusOnlineSoft}" Padding="12,4">
+                                        <TextBlock x:Name="TxtHeroPill" Text="DPAPI 硬件加密 · 240s 心跳守护"
+                                                   FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource XtuStatusOnline}"/>
+                                    </Border>
+                                </StackPanel>
+
+                                <Button x:Name="BtnPrimaryConnect" Grid.Column="2" Content="一键连网" Width="172" Height="50"
+                                        VerticalAlignment="Center" Style="{StaticResource PillPrimaryButton}" Click="BtnPrimaryConnect_Click"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- First-Time Quick Account Setup Card (Auto-hidden once saved) -->
+                        <Border x:Name="CardQuickSetup" Visibility="Collapsed" Margin="0,16,0,0" CornerRadius="22"
+                                Background="{DynamicResource XtuCard}" BorderBrush="{DynamicResource XtuPrimary}" BorderThickness="1.2" Padding="24,20">
+                            <StackPanel>
+                                <TextBlock Text="首次使用 · 10 秒完成设置" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource XtuTextPrimary}"/>
+                                <TextBlock Text="账号密码采用 Windows DPAPI 本机加密存储，绝不上传第三方。" Margin="0,4,0,14" FontSize="12.5" Foreground="{DynamicResource XtuTextSecondary}"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="12"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="12"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="TxtQuickUser" Grid.Column="0" Style="{StaticResource GlassTextBox}" ToolTip="湘大学号"/>
+                                    <PasswordBox x:Name="TxtQuickPass" Grid.Column="2" Style="{StaticResource GlassPasswordBox}" ToolTip="校园网密码"/>
+                                    <Button Grid.Column="4" Content="加密保存并连网" Height="42" Padding="22,0"
+                                            Style="{StaticResource PillPrimaryButton}" Click="BtnQuickSaveConnect_Click"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Asymmetric Bento Grid: Left = Monthly Campus Traffic, Right = Mode & PC Guard Cards -->
+                        <Grid Margin="0,16,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="1.22*"/>
+                                <ColumnDefinition Width="16"/>
+                                <ColumnDefinition Width="1*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Left: Monthly Campus Traffic Ledger -->
+                            <Border Grid.Column="0" CornerRadius="24" Background="{DynamicResource XtuCard}"
+                                    BorderBrush="{DynamicResource XtuStroke}" BorderThickness="1" Padding="24,22">
+                                <StackPanel VerticalAlignment="Center">
+                                    <Grid>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="本月校园网流量" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource XtuTextSecondary}"/>
+                                            <TextBlock x:Name="TxtTrafficMonth" Text="本月" Margin="8,0,0,0" FontSize="12" Foreground="{DynamicResource XtuTextMuted}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                        <Border HorizontalAlignment="Right" CornerRadius="11" Background="{DynamicResource XtuPrimarySoft}" Padding="10,4">
+                                            <TextBlock x:Name="TxtLiveSpeed" Text="↓ 0 B/s  ↑ 0 B/s" FontFamily="Consolas" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource XtuPrimary}"/>
+                                        </Border>
+                                    </Grid>
+
+                                    <TextBlock x:Name="TxtTrafficMain" Text="0 B" Margin="0,18,0,0" FontSize="38" FontWeight="Bold" Foreground="{DynamicResource XtuTextPrimary}"/>
+                                    <TextBlock x:Name="TxtTrafficSub" Text="下载 0 B · 上传 0 B · 断网重连自动续计" Margin="0,10,0,0" FontSize="12.5" Foreground="{DynamicResource XtuTextMuted}"/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Right: Stacked Bento Cards -->
+                            <StackPanel Grid.Column="2">
+                                <Border x:Name="CardBentoDevices" CornerRadius="22" Background="{DynamicResource XtuCard}"
+                                        BorderBrush="{DynamicResource XtuStroke}" BorderThickness="1" Padding="20,18"
+                                        Cursor="Hand" MouseLeftButtonUp="CardBentoDevices_Click">
+                                    <StackPanel>
+                                        <TextBlock Text="多设备切换模式" FontSize="12" Foreground="{DynamicResource XtuTextSecondary}"/>
+                                        <TextBlock x:Name="TxtBentoMode" Text="安全确认" Margin="0,6,0,0" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource XtuTextPrimary}"/>
+                                        <TextBlock x:Name="TxtBentoProtected" Text="点击管理在线设备" Margin="0,4,0,0" FontSize="12" Foreground="{DynamicResource XtuTextMuted}"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Margin="0,14,0,0" CornerRadius="22" Background="{DynamicResource XtuCard}"
+                                        BorderBrush="{DynamicResource XtuStroke}" BorderThickness="1" Padding="20,18">
+                                    <StackPanel>
+                                        <TextBlock Text="主力电脑守护" FontSize="12" Foreground="{DynamicResource XtuTextSecondary}"/>
+                                        <TextBlock x:Name="TxtBentoPcGuard" Text="自动保护 + 240s 心跳" Margin="0,6,0,0" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource XtuTextPrimary}"/>
+                                        <TextBlock Text="休眠唤醒自动重连 · 托盘常驻" Margin="0,4,0,0" FontSize="12" Foreground="{DynamicResource XtuTextMuted}"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- TAB 1: MULTI-DEVICE MANAGEMENT -->
+                <ScrollViewer x:Name="TabDevices" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="26,6,26,104">
+                    <StackPanel>
+                        <!-- Live Online Devices Card -->
+                        <Border CornerRadius="24" Background="{DynamicResource XtuCard}"
+                                BorderBrush="{DynamicResource XtuStroke}" BorderThickness="1" Padding="22,20">
+                            <StackPanel>
+                                <Grid>
+                                    <TextBlock x:Name="TxtOnlineSummary" Text="当前在线设备（点击刷新查询）" FontSize="15" FontWeight="Bold"
+                                               Foreground="{DynamicResource XtuTextPrimary}" VerticalAlignment="Center"/>
+                                    <Button Content="刷新" HorizontalAlignment="Right" Style="{StaticResource PillTonalButton}" Click="BtnRefreshDevices_Click"/>
+                                </Grid>
+
+                                <StackPanel x:Name="PanelOnlineDevices" Margin="0,10,0,0"/>
+
+                                <TextBlock Text="提示：湘大校园网网关存在缓存延迟，点击「下线」后约需等待 30 秒设备才会彻底断开生效。"
+                                           Margin="0,14,0,0" FontSize="11.5" Foreground="{DynamicResource XtuTextMuted}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Side-by-Side Mode Cards -->
+                        <TextBlock Text="切换模式（校园网同时最多连 2 台）" Margin="4,18,0,10" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource XtuTextSecondary}"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="14"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Border x:Name="CardModeSeamless" Grid.Column="0" CornerRadius="22" Background="{DynamicResource XtuCard}"
+                                    BorderBrush="{DynamicResource XtuStroke}" BorderThickness="1.5" Padding="20,18"
+                                    Cursor="Hand" MouseLeftButtonUp="CardModeSeamless_Click">
+                                <StackPanel>
+                                    <Grid>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="智能无感切换" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource XtuTextPrimary}"/>
+                                            <Border Margin="8,0,0,0" CornerRadius="10" Background="{DynamicResource XtuPrimarySoft}" Padding="8,2">
+                                                <TextBlock Text="本人推荐" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource XtuPrimary}"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock x:Name="BadgeModeSeamless" Text="使用中" Visibility="Collapsed" HorizontalAlignment="Right"
+                                                   FontSize="12" FontWeight="Bold" Foreground="{DynamicResource XtuStatusOnline}"/>
+                                    </Grid>
+                                    <TextBlock Text="牢牢保护主力电脑；名额满 2 台时自动静默下线另一台非保护的手机/平板并无缝连网。"
+                                               Margin="0,8,0,0" FontSize="12.5" LineHeight="19" Foreground="{DynamicResource XtuTextSecondary}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border x:Name="CardModeStrict" Grid.Column="2" CornerRadius="22" Background="{DynamicResource XtuCard}"
+                                    BorderBrush="{DynamicResource XtuStroke}" BorderThickness="1.5" Padding="20,18"
+                                    Cursor="Hand" MouseLeftButtonUp="CardModeStrict_Click">
+                                <StackPanel>
+                                    <Grid>
+                                        <TextBlock Text="安全确认模式" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource XtuTextPrimary}"/>
+                                        <TextBlock x:Name="BadgeModeStrict" Text="使用中" Visibility="Collapsed" HorizontalAlignment="Right"
+                                                   FontSize="12" FontWeight="Bold" Foreground="{DynamicResource XtuStatusOnline}"/>
+                                    </Grid>
+                                    <TextBlock Text="绝不私自踢掉任何在线设备；名额满 2 台时强制弹窗由你亲自挑选要下线的设备后再连网。"
+                                               Margin="0,8,0,0" FontSize="12.5" LineHeight="19" Foreground="{DynamicResource XtuTextSecondary}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- TAB 2: SETTINGS & DIAGNOSTICS -->
+                <ScrollViewer x:Name="TabSettings" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="26,6,26,104">
+                    <StackPanel>
+                        <!-- Account Card -->
+                        <Border CornerRadius="22" Background="{DynamicResource XtuCard}"
+                                BorderBrush="{DynamicResource XtuStroke}" BorderThickness="1" Padding="22,20">
+                            <StackPanel>
+                                <TextBlock Text="湘大校园网账号（Windows DPAPI 本地加密）" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource XtuTextPrimary}"/>
+                                <Grid Margin="0,14,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="12"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="12"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="TxtSettingsUser" Grid.Column="0" Style="{StaticResource GlassTextBox}"/>
+                                    <PasswordBox x:Name="TxtSettingsPass" Grid.Column="2" Style="{StaticResource GlassPasswordBox}"/>
+                                    <Button Grid.Column="4" Content="保存账号" Height="42" Padding="24,0"
+                                            Style="{StaticResource PillPrimaryButton}" Click="BtnSaveAccount_Click"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- PC Guard Switches Card -->
+                        <Border Margin="0,14,0,0" CornerRadius="22" Background="{DynamicResource XtuCard}"
+                                BorderBrush="{DynamicResource XtuStroke}" BorderThickness="1" Padding="22,18">
+                            <StackPanel>
+                                <TextBlock Text="Windows 主力电脑守护策略" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource XtuTextPrimary}" Margin="0,0,0,10"/>
+                                <CheckBox x:Name="ChkAutoProtectPc" Content="登录后自动将本电脑在服务器标记为 [保护]（让手机/平板自动避开本电脑）" Style="{StaticResource GlassToggleSwitch}" Margin="0,7" Click="SettingsToggle_Click"/>
+                                <CheckBox x:Name="ChkHeartbeat" Content="开启 240 秒轻量心跳保活（防止校园网长时间闲置断开）" Style="{StaticResource GlassToggleSwitch}" Margin="0,7" Click="SettingsToggle_Click"/>
+                                <CheckBox x:Name="ChkWakeReconnect" Content="电脑休眠/合盖唤醒后自动检测并恢复校园网" Style="{StaticResource GlassToggleSwitch}" Margin="0,7" Click="SettingsToggle_Click"/>
+                                <CheckBox x:Name="ChkAutoStart" Content="随 Windows 开机静默自启动（最小化到系统托盘）" Style="{StaticResource GlassToggleSwitch}" Margin="0,7" Click="ChkAutoStart_Click"/>
+                                <CheckBox x:Name="ChkCloseToTray" Content="点击右上角关闭按钮时最小化到系统托盘持续守护" Style="{StaticResource GlassToggleSwitch}" Margin="0,7" Click="SettingsToggle_Click"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Cross-Platform Sync, Desktop Shortcut & Diagnostics Card -->
+                        <Border Margin="0,14,0,0" CornerRadius="22" Background="{DynamicResource XtuCard}"
+                                BorderBrush="{DynamicResource XtuStroke}" BorderThickness="1" Padding="22,18">
+                            <StackPanel>
+                                <TextBlock Text="快捷图标 · 多端同步 · 诊断日志" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource XtuTextPrimary}"/>
+                                <TextBlock Text="与安卓版 XTU Net Guard 同步口令完全互通（不含密码）；也可随时重新生成桌面快捷图标。" Margin="0,4,0,14" FontSize="12" Foreground="{DynamicResource XtuTextSecondary}"/>
+                                <WrapPanel>
+                                    <Button Content="创建桌面快捷图标" Margin="0,0,10,8" Style="{StaticResource PillTonalButton}" Click="BtnCreateDesktopShortcut_Click"/>
+                                    <Button Content="复制同步口令" Margin="0,0,10,8" Style="{StaticResource PillTonalButton}" Click="BtnCopySync_Click"/>
+                                    <Button Content="粘贴导入同步" Margin="0,0,10,8" Height="36" Padding="16,0" FontSize="12.5" Style="{StaticResource PillPrimaryButton}" Click="BtnImportSync_Click"/>
+                                    <Button Content="复制脱敏诊断" Margin="0,0,10,8" Style="{StaticResource PillTonalButton}" Click="BtnCopyDiag_Click"/>
+                                    <Button Content="重看新手 3 步引导" Margin="0,0,0,8" Style="{StaticResource PillTonalButton}" Click="BtnHelpGuide_Click"/>
+                                </WrapPanel>
+                                <TextBox x:Name="TxtMaskedLogs" Margin="0,8,0,0" Height="110" IsReadOnly="True"
+                                         VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11"
+                                         Background="{DynamicResource XtuBg}" Foreground="{DynamicResource XtuTextSecondary}"
+                                         BorderBrush="{DynamicResource XtuStroke}" BorderThickness="1" Padding="10"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- FLOATING LIQUID-GLASS BOTTOM DOCK (With Vector Icons & Gliding Elastic Pill) -->
+                <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,20"
+                        CornerRadius="30" Background="{DynamicResource XtuDialogBg}"
+                        BorderBrush="{DynamicResource XtuStroke}" BorderThickness="1.2" Padding="6">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="26" ShadowDepth="8" Opacity="0.22" Color="Black"/>
+                    </Border.Effect>
+                    <Grid>
+                        <!-- Gliding Active Pill Indicator -->
+                        <Border x:Name="DockIndicator" Width="120" Height="46" HorizontalAlignment="Left"
+                                CornerRadius="23" Background="{DynamicResource XtuPrimarySoft}">
+                            <Border.RenderTransform>
+                                <TransformGroup>
+                                    <ScaleTransform x:Name="DockIndicatorScale" ScaleX="1" ScaleY="1" CenterX="60" CenterY="23"/>
+                                    <TranslateTransform x:Name="DockIndicatorTranslate" X="0"/>
+                                </TransformGroup>
+                            </Border.RenderTransform>
+                        </Border>
+
+                        <!-- Three Fixed-Width Dock Tabs with Crisp Vector Icons -->
+                        <StackPanel Orientation="Horizontal">
+                            <Border x:Name="DockTab0" Width="120" Height="46" Background="Transparent" Cursor="Hand" MouseLeftButtonUp="DockTab0_Click">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Path x:Name="IconDock0" Width="16" Height="16" Stretch="Uniform" Fill="{DynamicResource XtuPrimary}"
+                                          Data="M12,3.2L3.5,10.1c-0.5,0.4 -0.2,1.2 0.4,1.2H6v8.2C6,20.3 6.7,21 7.5,21h3.2v-5.5h2.6V21h3.2c0.8,0 1.5,-0.7 1.5,-1.5v-8.2h2.1c0.6,0 0.9,-0.8 0.4,-1.2L12,3.2z"/>
+                                    <TextBlock x:Name="TxtDock0" Text="首页" Margin="7,0,0,0" VerticalAlignment="Center"
+                                               FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource XtuPrimary}"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border x:Name="DockTab1" Width="120" Height="46" Margin="6,0,0,0" Background="Transparent" Cursor="Hand" MouseLeftButtonUp="DockTab1_Click">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Path x:Name="IconDock1" Width="17" Height="17" Stretch="Uniform" Fill="{DynamicResource XtuTextSecondary}"
+                                          Data="M4,6h18V4H4C2.9,4 2,4.9 2,6v11H0v3h14v-3H4V6zM23,8h-6c-0.55,0 -1,0.45 -1,1v10c0,0.55 0.45,1 1,1h6c0.55,0 1,-0.45 1,-1V9C24,8.45 23.55,8 23,8zM22,17h-4v-7h4V17z"/>
+                                    <TextBlock x:Name="TxtDock1" Text="多设备" Margin="7,0,0,0" VerticalAlignment="Center"
+                                               FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource XtuTextSecondary}"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border x:Name="DockTab2" Width="120" Height="46" Margin="6,0,0,0" Background="Transparent" Cursor="Hand" MouseLeftButtonUp="DockTab2_Click">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Path x:Name="IconDock2" Width="16" Height="16" Stretch="Uniform" Fill="{DynamicResource XtuTextSecondary}"
+                                          Data="M19.14,12.94c0.04,-0.3 0.06,-0.61 0.06,-0.94 0,-0.32 -0.02,-0.64 -0.07,-0.94l2.03,-1.58c0.18,-0.14 0.23,-0.41 0.12,-0.61l-1.92,-3.32c-0.12,-0.22 -0.37,-0.29 -0.59,-0.22l-2.39,0.96c-0.5,-0.38 -1.03,-0.7 -1.62,-0.94L14.4,2.81c-0.04,-0.24 -0.24,-0.41 -0.48,-0.41h-3.84c-0.24,0 -0.43,0.17 -0.47,0.41L9.25,5.35C8.66,5.59 8.12,5.92 7.63,6.29L5.24,5.33c-0.22,-0.08 -0.47,0 -0.59,0.22L2.74,8.87C2.62,9.08 2.66,9.34 2.86,9.48l2.03,1.58C4.84,11.36 4.8,11.69 4.8,12s0.02,0.64 0.07,0.94l-2.03,1.58c-0.18,0.14 -0.23,0.41 -0.12,0.61l1.92,3.32c0.12,0.22 0.37,0.29 0.59,0.22l2.39,-0.96c0.5,0.38 1.03,0.7 1.62,0.94l0.36,2.54c0.05,0.24 0.24,0.41 0.48,0.41h3.84c0.24,0 0.44,-0.17 0.47,-0.41l0.36,-2.54c0.59,-0.24 1.13,-0.56 1.62,-0.94l2.39,0.96c0.22,0.08 0.47,0 0.59,-0.22l1.92,-3.32c0.12,-0.22 0.07,-0.47 -0.12,-0.61L19.14,12.94zM12,15.6c-1.98,0 -3.6,-1.62 -3.6,-3.6s1.62,-3.6 3.6,-3.6 3.6,1.62 3.6,3.6S13.98,15.6 12,15.6z"/>
+                                    <TextBlock x:Name="TxtDock2" Text="设置" Margin="7,0,0,0" VerticalAlignment="Center"
+                                               FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource XtuTextSecondary}"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

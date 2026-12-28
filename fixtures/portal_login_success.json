@@ -1,0 +1,9 @@
+{
+  "code": 200,
+  "message": "ok",
+  "data": {
+    "result": "success",
+    "userIndex": "7864755f6d61736b65645f696e646578",
+    "message": ""
+  }
+}

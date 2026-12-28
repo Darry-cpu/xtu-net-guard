@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.XtuNetGuard" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/xtu_primary</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSurface">@color/xtu_card</item>
+        <item name="colorOnSurface">@color/xtu_text_primary</item>
+        <item name="colorOnSurfaceVariant">@color/xtu_text_secondary</item>
+        <item name="android:windowBackground">@color/xtu_bg</item>
+        <item name="android:statusBarColor">@color/xtu_bg</item>
+        <item name="android:navigationBarColor">@color/xtu_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowAnimationStyle">@style/XtuPageTransitions</item>
+    </style>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">XTU Net Guard</string>
+    <string name="app_subtitle">湘潭大学校园网</string>
+    <string name="tile_label">湘大校园网</string>
+    <string name="widget_label">XTU 校园网 (2×2)</string>
+    <string name="keepalive_guide_title">防杀后台指南</string>
+    <string name="web_fallback_title">校园网自助服务</string>
+    <string name="devices_title">多设备切换</string>
+    <string name="settings_title">设置</string>
+</resources>

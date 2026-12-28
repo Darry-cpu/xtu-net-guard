@@ -1,0 +1,345 @@
+package cn.xtu.netguard.ui
+
+import android.app.Dialog
+import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.ViewGroup
+import android.view.Window
+import android.widget.ImageView
+import android.widget.TextView
+import cn.xtu.netguard.R
+import com.google.android.material.button.MaterialButton
+
+/**
+ * Miuix / Liquid-Glass style rounded modal dialog replacing default square AlertDialogs.
+ */
+object GlassDialogHelper {
+    fun showConfirm(
+        context: Context,
+        title: String,
+        message: String,
+        confirmText: String = "确认",
+        cancelText: String = "取消",
+        iconRes: Int = R.drawable.ic_shield_check,
+        onConfirm: () -> Unit,
+        onCancel: (() -> Unit)? = null,
+    ) {
+        val dialog = Dialog(context)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val view = LayoutInflater.from(context).inflate(R.layout.dialog_glass_confirm, null)
+        dialog.setContentView(view)
+        dialog.setCancelable(true)
+
+        view.findViewById<ImageView>(R.id.ivDialogIcon).setImageResource(iconRes)
+        view.findViewById<TextView>(R.id.tvDialogTitle).text = title
+        view.findViewById<TextView>(R.id.tvDialogMessage).text = message
+
+        val btnCancel = view.findViewById<MaterialButton>(R.id.btnDialogCancel)
+        val btnConfirm = view.findViewById<MaterialButton>(R.id.btnDialogConfirm)
+        btnCancel.text = cancelText
+        btnConfirm.text = confirmText
+
+        btnCancel.setOnClickListener {
+            dialog.dismiss()
+            onCancel?.invoke()
+        }
+        btnConfirm.setOnClickListener {
+            dialog.dismiss()
+            onConfirm()
+        }
+
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.CENTER)
+            setWindowAnimations(R.style.XtuGlassDialogAnim)
+            val dm = context.resources.displayMetrics
+            val maxPx = (420 * dm.density).toInt()
+            val widthPx = ((dm.widthPixels * 0.88f).toInt()).coerceAtMost(maxPx)
+            setLayout(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.45f)
+        }
+        dialog.show()
+    }
+
+    fun showCaptcha(
+        context: Context,
+        challenge: cn.xtu.netguard.core.model.CasCaptchaChallenge,
+        onSubmit: (String) -> Unit,
+        onCancel: (() -> Unit)? = null,
+    ) {
+        val dialog = Dialog(context)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val view = LayoutInflater.from(context).inflate(R.layout.dialog_glass_captcha, null)
+        dialog.setContentView(view)
+        dialog.setCancelable(true)
+
+        view.findViewById<TextView>(R.id.tvCaptchaHint).text = challenge.hintMessage
+        val iv = view.findViewById<ImageView>(R.id.ivCaptchaImage)
+        challenge.imageBytes?.let { bytes ->
+            val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            if (bmp != null) iv.setImageBitmap(bmp)
+        }
+        val et = view.findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.etCaptchaInput)
+
+        view.findViewById<MaterialButton>(R.id.btnCaptchaCancel).setOnClickListener {
+            dialog.dismiss()
+            onCancel?.invoke()
+        }
+        view.findViewById<MaterialButton>(R.id.btnCaptchaSubmit).setOnClickListener {
+            val code = et.text?.toString()?.trim().orEmpty()
+            if (code.isNotBlank()) {
+                dialog.dismiss()
+                onSubmit(code)
+            }
+        }
+
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.CENTER)
+            setWindowAnimations(R.style.XtuGlassDialogAnim)
+            val dm = context.resources.displayMetrics
+            val maxPx = (400 * dm.density).toInt()
+            val widthPx = ((dm.widthPixels * 0.88f).toInt()).coerceAtMost(maxPx)
+            setLayout(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.48f)
+        }
+        dialog.show()
+    }
+
+    fun showManualDevicePicker(
+        context: Context,
+        devices: List<cn.xtu.netguard.core.model.OnlineDevice>,
+        protectedSessionKeys: Set<String>,
+        protectedIps: Set<String>,
+        protectedMacs: Set<String>,
+        onPickDevice: (cn.xtu.netguard.core.model.OnlineDevice) -> Unit,
+        onCancel: (() -> Unit)? = null,
+    ) {
+        val dialog = Dialog(context)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val view = LayoutInflater.from(context).inflate(R.layout.dialog_glass_device_picker, null)
+        dialog.setContentView(view)
+        dialog.setCancelable(true)
+
+        val container = view.findViewById<android.widget.LinearLayout>(R.id.containerPickerDevices)
+        val dm = context.resources.displayMetrics
+        val dp = { v: Int -> (v * dm.density).toInt() }
+
+        for (dev in devices) {
+            val isProtected = dev.isServerTaggedProtected ||
+                (dev.sessionKey.isNotBlank() && dev.sessionKey in protectedSessionKeys) ||
+                (dev.ip.isNotBlank() && dev.ip in protectedIps) ||
+                (dev.mac in protectedMacs)
+            val displayName = dev.deviceName
+                .removePrefix(cn.xtu.netguard.core.model.OnlineDevice.PROTECTED_NAME_PREFIX)
+                .removePrefix(cn.xtu.netguard.core.model.OnlineDevice.MOBILE_NAME_PREFIX)
+                .trim()
+                .ifBlank { dev.terminalType.ifBlank { "在线终端" } }
+
+            val item = android.widget.LinearLayout(context).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.bg_device_item)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(8) }
+            }
+
+            val infoCol = android.widget.LinearLayout(context).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                layoutParams = android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val title = TextView(context).apply {
+                text = if (isProtected) "$displayName  [已锁定保护]" else displayName
+                textSize = 14f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(
+                    androidx.core.content.ContextCompat.getColor(
+                        context,
+                        if (isProtected) R.color.xtu_primary else R.color.xtu_text_primary,
+                    )
+                )
+            }
+            val meta = TextView(context).apply {
+                val parts = buildList {
+                    if (dev.ip.isNotBlank()) add("IP ${dev.ip}")
+                    if (dev.onlineDuration.isNotBlank()) add("在线 ${dev.onlineDuration}")
+                }
+                text = parts.joinToString(" · ")
+                textSize = 11f
+                setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.xtu_text_secondary))
+            }
+            infoCol.addView(title)
+            infoCol.addView(meta)
+
+            val btn = MaterialButton(context).apply {
+                text = if (isProtected) "强行下线" else "下线并连网"
+                textSize = 12f
+                insetTop = 0
+                insetBottom = 0
+                cornerRadius = dp(18)
+                setBackgroundTintList(
+                    android.content.res.ColorStateList.valueOf(
+                        androidx.core.content.ContextCompat.getColor(
+                            context,
+                            if (isProtected) R.color.xtu_status_error_soft else R.color.xtu_primary,
+                        )
+                    )
+                )
+                setTextColor(
+                    if (isProtected) {
+                        androidx.core.content.ContextCompat.getColor(context, R.color.xtu_status_error)
+                    } else {
+                        Color.WHITE
+                    }
+                )
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    dp(36),
+                ).apply { marginStart = dp(8) }
+                setOnClickListener {
+                    dialog.dismiss()
+                    onPickDevice(dev)
+                }
+            }
+
+            item.addView(infoCol)
+            item.addView(btn)
+            container.addView(item)
+        }
+
+        view.findViewById<MaterialButton>(R.id.btnPickerCancel).setOnClickListener {
+            dialog.dismiss()
+            onCancel?.invoke()
+        }
+
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.CENTER)
+            setWindowAnimations(R.style.XtuGlassDialogAnim)
+            val maxPx = (440 * dm.density).toInt()
+            val widthPx = ((dm.widthPixels * 0.90f).toInt()).coerceAtMost(maxPx)
+            setLayout(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.48f)
+        }
+        dialog.show()
+    }
+
+    /**
+     * 3-step interactive Liquid-Glass Onboarding Walkthrough for first-time / non-technical users.
+     */
+    fun showOnboardingGuide(
+        context: Context,
+        onFinished: () -> Unit = {},
+    ) {
+        data class GuideStep(val iconRes: Int, val title: String, val body: String)
+        val steps = listOf(
+            GuideStep(
+                iconRes = R.drawable.ic_brand_logo,
+                title = "一键直连湘大校园网",
+                body = "1. 只需保存一次湘大学号和校园网密码（硬件芯片加密保存在本机，绝不上传第三方）。\n\n2. 以后连上 XTU-STUDENT 或 XTU-FREE，点一下首页「一键连网」即可上网，挂着代理/梯子也完全不冲突。",
+            ),
+            GuideStep(
+                iconRes = R.drawable.ic_devices,
+                title = "牢牢保护宿舍主力电脑",
+                body = "1. 湘大校园网最多同时连 2 台设备。左滑或点底部「多设备」可直查当前在线设备，无需反复登录网页。\n\n2. 给主力电脑点一下「锁定保护此会话」；同时本 App 会自动关闭手机/平板的网关无感认证 (MAB)，防止手机偷偷把电脑挤掉。",
+            ),
+            GuideStep(
+                iconRes = R.drawable.ic_shield_check,
+                title = "两种切换模式 & 小贴士",
+                body = "• 智能无感切换（本人推荐）：满 2 台时自动保电脑、静默换下另一台手机或平板。\n• 安全确认模式：满 2 台弹窗让你亲自选，绝不私自踢人。\n• 湘大校园网下线约需 30 秒生效；桌面小部件与高级策略可在右上角「设置」里找到。",
+            ),
+        )
+
+        val dialog = Dialog(context)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val view = LayoutInflater.from(context).inflate(R.layout.dialog_glass_onboarding, null)
+        dialog.setContentView(view)
+        dialog.setCancelable(true)
+
+        val tvBadge = view.findViewById<TextView>(R.id.tvGuideStepBadge)
+        val ivIcon = view.findViewById<ImageView>(R.id.ivGuideIcon)
+        val tvTitle = view.findViewById<TextView>(R.id.tvGuideTitle)
+        val tvBody = view.findViewById<TextView>(R.id.tvGuideBody)
+        val dots = listOf(
+            view.findViewById<android.view.View>(R.id.dotStep1),
+            view.findViewById<android.view.View>(R.id.dotStep2),
+            view.findViewById<android.view.View>(R.id.dotStep3),
+        )
+        val btnSkip = view.findViewById<MaterialButton>(R.id.btnGuideSkip)
+        val btnNext = view.findViewById<MaterialButton>(R.id.btnGuideNext)
+
+        val dm = context.resources.displayMetrics
+        val dp = { v: Int -> (v * dm.density).toInt() }
+        val activeDotColor = androidx.core.content.ContextCompat.getColor(context, R.color.xtu_primary)
+        val idleDotColor = androidx.core.content.ContextCompat.getColor(context, R.color.xtu_stroke)
+
+        var idx = 0
+        fun renderStep(animate: Boolean) {
+            val s = steps[idx]
+            tvBadge.text = "新手引导 · 第 ${idx + 1} / ${steps.size} 步"
+            ivIcon.setImageResource(s.iconRes)
+            tvTitle.text = s.title
+            tvBody.text = s.body
+            btnSkip.text = if (idx == 0) "跳过" else "上一步"
+            btnNext.text = if (idx == steps.lastIndex) "开始使用" else "下一步"
+
+            dots.forEachIndexed { i, d ->
+                val lp = d.layoutParams
+                lp.width = dp(if (i == idx) 22 else 7)
+                d.layoutParams = lp
+                d.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                    if (i == idx) activeDotColor else idleDotColor
+                )
+            }
+
+            if (animate) {
+                tvTitle.alpha = 0f
+                tvBody.alpha = 0f
+                ivIcon.scaleX = 0.88f
+                ivIcon.scaleY = 0.88f
+                tvTitle.animate().alpha(1f).setDuration(180L).start()
+                tvBody.animate().alpha(1f).setDuration(200L).start()
+                ivIcon.animate().scaleX(1f).scaleY(1f).setDuration(200L).start()
+            }
+        }
+
+        renderStep(animate = false)
+
+        btnSkip.setOnClickListener {
+            if (idx == 0) {
+                dialog.dismiss()
+                onFinished()
+            } else {
+                idx--
+                renderStep(animate = true)
+            }
+        }
+        btnNext.setOnClickListener {
+            if (idx < steps.lastIndex) {
+                idx++
+                renderStep(animate = true)
+            } else {
+                dialog.dismiss()
+                onFinished()
+            }
+        }
+        dialog.setOnCancelListener { onFinished() }
+
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.CENTER)
+            setWindowAnimations(R.style.XtuGlassDialogAnim)
+            val maxPx = (440 * dm.density).toInt()
+            val widthPx = ((dm.widthPixels * 0.90f).toInt()).coerceAtMost(maxPx)
+            setLayout(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.48f)
+        }
+        dialog.show()
+    }
+}

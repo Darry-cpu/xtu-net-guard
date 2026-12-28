@@ -1,0 +1,278 @@
+{
+  "version": 1,
+  "description": "Cross-platform Golden Tests for XTU Net Guard HandoverEngine (shared by Kotlin Phase 1 & Rust Phase 2)",
+  "cases": [
+    {
+      "id": "screen_off_defers_handover",
+      "trigger": "BACKGROUND_SCREEN_OFF",
+      "mode": "PERSONAL_SEAMLESS",
+      "nowEpochSec": 10000,
+      "selfIp": "10.10.0.103",
+      "selfMac": "ccdd00000003",
+      "protectedMacs": ["aabb00000001"],
+      "preemptibleRules": [
+        { "mac": "bbcc00000002", "priority": 10, "alias": "iPad" }
+      ],
+      "onlineDevices": [
+        { "mac": "aa:bb:00:00:00:01", "ip": "10.10.0.101", "loginTimeEpochSec": 9000 },
+        { "mac": "bb:cc:00:00:00:02", "ip": "10.10.0.102", "loginTimeEpochSec": 9500 }
+      ],
+      "state": {
+        "lastSelfKickEpochSec": null,
+        "recentKickConflictCount": 0,
+        "cooldownUntilEpochSec": null
+      },
+      "expected": {
+        "action": "DEFER_SCREEN_OFF",
+        "targetMac": null
+      }
+    },
+    {
+      "id": "strict_mode_kicks_preemptible_protects_pc",
+      "trigger": "FOREGROUND_SCREEN_ON",
+      "mode": "STRICT",
+      "nowEpochSec": 10000,
+      "selfIp": "10.10.0.103",
+      "selfMac": "ccdd00000003",
+      "protectedMacs": ["AA-BB-00-00-00-01"],
+      "preemptibleRules": [
+        { "mac": "bb:cc:00:00:00:02", "priority": 20, "alias": "OldPhone" }
+      ],
+      "onlineDevices": [
+        { "mac": "aa:bb:00:00:00:01", "ip": "10.10.0.101", "loginTimeEpochSec": 8000 },
+        { "mac": "bb:cc:00:00:00:02", "ip": "10.10.0.102", "loginTimeEpochSec": 9500 }
+      ],
+      "state": {
+        "lastSelfKickEpochSec": null,
+        "recentKickConflictCount": 0,
+        "cooldownUntilEpochSec": null
+      },
+      "expected": {
+        "action": "KICK_AND_RETRY",
+        "targetMac": "bbcc00000002"
+      }
+    },
+    {
+      "id": "strict_mode_refuses_unknown_randomized_mac",
+      "trigger": "FOREGROUND_SCREEN_ON",
+      "mode": "STRICT",
+      "nowEpochSec": 10000,
+      "selfIp": "10.10.0.103",
+      "selfMac": "ccdd00000003",
+      "protectedMacs": ["aabb00000001"],
+      "preemptibleRules": [],
+      "onlineDevices": [
+        { "mac": "aa:bb:00:00:00:01", "ip": "10.10.0.101", "loginTimeEpochSec": 8000 },
+        { "mac": "99:88:77:66:55:44", "ip": "10.10.0.102", "loginTimeEpochSec": 9500 }
+      ],
+      "state": {
+        "lastSelfKickEpochSec": null,
+        "recentKickConflictCount": 0,
+        "cooldownUntilEpochSec": null
+      },
+      "expected": {
+        "action": "NOTIFY_MANUAL_SELECTION",
+        "targetMac": null
+      }
+    },
+    {
+      "id": "personal_seamless_kicks_non_protected_random_mac",
+      "trigger": "FOREGROUND_SCREEN_ON",
+      "mode": "PERSONAL_SEAMLESS",
+      "nowEpochSec": 10000,
+      "selfIp": "10.10.0.103",
+      "selfMac": "ccdd00000003",
+      "protectedMacs": ["aabb00000001"],
+      "preemptibleRules": [],
+      "onlineDevices": [
+        { "mac": "aa:bb:00:00:00:01", "ip": "10.10.0.101", "loginTimeEpochSec": 8000 },
+        { "mac": "99:88:77:66:55:44", "ip": "10.10.0.102", "loginTimeEpochSec": 9500 }
+      ],
+      "state": {
+        "lastSelfKickEpochSec": null,
+        "recentKickConflictCount": 0,
+        "cooldownUntilEpochSec": null
+      },
+      "expected": {
+        "action": "KICK_AND_RETRY",
+        "targetMac": "998877665544"
+      }
+    },
+    {
+      "id": "never_kick_when_all_online_devices_are_protected",
+      "trigger": "USER_MANUAL",
+      "mode": "PERSONAL_SEAMLESS",
+      "nowEpochSec": 10000,
+      "selfIp": "10.10.0.103",
+      "selfMac": "ccdd00000003",
+      "protectedMacs": ["aabb00000001", "bbcc00000002"],
+      "preemptibleRules": [],
+      "onlineDevices": [
+        { "mac": "aa:bb:00:00:00:01", "ip": "10.10.0.101", "loginTimeEpochSec": 8000 },
+        { "mac": "bb:cc:00:00:00:02", "ip": "10.10.0.102", "loginTimeEpochSec": 9000 }
+      ],
+      "state": {
+        "lastSelfKickEpochSec": null,
+        "recentKickConflictCount": 0,
+        "cooldownUntilEpochSec": null
+      },
+      "expected": {
+        "action": "NOTIFY_MANUAL_SELECTION",
+        "targetMac": null
+      }
+    },
+    {
+      "id": "priority_beats_login_time_among_preemptible",
+      "trigger": "FOREGROUND_SCREEN_ON",
+      "mode": "STRICT",
+      "nowEpochSec": 10000,
+      "selfIp": "10.10.0.103",
+      "selfMac": "ccdd00000003",
+      "protectedMacs": [],
+      "preemptibleRules": [
+        { "mac": "111111111111", "priority": 50, "alias": "Laptop" },
+        { "mac": "222222222222", "priority": 10, "alias": "SparePhone" }
+      ],
+      "onlineDevices": [
+        { "mac": "11:11:11:11:11:11", "ip": "10.10.0.101", "loginTimeEpochSec": 7000 },
+        { "mac": "22:22:22:22:22:22", "ip": "10.10.0.102", "loginTimeEpochSec": 9500 }
+      ],
+      "state": {
+        "lastSelfKickEpochSec": null,
+        "recentKickConflictCount": 0,
+        "cooldownUntilEpochSec": null
+      },
+      "expected": {
+        "action": "KICK_AND_RETRY",
+        "targetMac": "222222222222"
+      }
+    },
+    {
+      "id": "personal_seamless_prefers_preemptible_over_unknown",
+      "trigger": "FOREGROUND_SCREEN_ON",
+      "mode": "PERSONAL_SEAMLESS",
+      "nowEpochSec": 10000,
+      "selfIp": "10.10.0.103",
+      "selfMac": "ccdd00000003",
+      "protectedMacs": [],
+      "preemptibleRules": [
+        { "mac": "222222222222", "priority": 50, "alias": "Tablet" }
+      ],
+      "onlineDevices": [
+        { "mac": "33:33:33:33:33:33", "ip": "10.10.0.101", "loginTimeEpochSec": 7000 },
+        { "mac": "22:22:22:22:22:22", "ip": "10.10.0.102", "loginTimeEpochSec": 9500 }
+      ],
+      "state": {
+        "lastSelfKickEpochSec": null,
+        "recentKickConflictCount": 0,
+        "cooldownUntilEpochSec": null
+      },
+      "expected": {
+        "action": "KICK_AND_RETRY",
+        "targetMac": "222222222222"
+      }
+    },
+    {
+      "id": "rapid_conflict_within_5min_triggers_15min_cooldown",
+      "trigger": "FOREGROUND_SCREEN_ON",
+      "mode": "PERSONAL_SEAMLESS",
+      "nowEpochSec": 10200,
+      "selfIp": "10.10.0.103",
+      "selfMac": "ccdd00000003",
+      "protectedMacs": ["aabb00000001"],
+      "preemptibleRules": [
+        { "mac": "bbcc00000002", "priority": 10, "alias": "Phone2" }
+      ],
+      "onlineDevices": [
+        { "mac": "aa:bb:00:00:00:01", "ip": "10.10.0.101", "loginTimeEpochSec": 8000 },
+        { "mac": "bb:cc:00:00:00:02", "ip": "10.10.0.102", "loginTimeEpochSec": 10180 }
+      ],
+      "state": {
+        "lastSelfKickEpochSec": 10100,
+        "recentKickConflictCount": 1,
+        "cooldownUntilEpochSec": null
+      },
+      "expected": {
+        "action": "ENTER_COOLDOWN",
+        "targetMac": null,
+        "cooldownUntilEpochSec": 11100
+      }
+    },
+    {
+      "id": "roaming_after_5min_resets_conflict_and_allows_kick",
+      "trigger": "FOREGROUND_SCREEN_ON",
+      "mode": "PERSONAL_SEAMLESS",
+      "nowEpochSec": 10500,
+      "selfIp": "10.10.0.103",
+      "selfMac": "ccdd00000003",
+      "protectedMacs": ["aabb00000001"],
+      "preemptibleRules": [
+        { "mac": "bbcc00000002", "priority": 10, "alias": "Phone2" }
+      ],
+      "onlineDevices": [
+        { "mac": "aa:bb:00:00:00:01", "ip": "10.10.0.101", "loginTimeEpochSec": 8000 },
+        { "mac": "bb:cc:00:00:00:02", "ip": "10.10.0.102", "loginTimeEpochSec": 9000 }
+      ],
+      "state": {
+        "lastSelfKickEpochSec": 10000,
+        "recentKickConflictCount": 1,
+        "cooldownUntilEpochSec": null
+      },
+      "expected": {
+        "action": "KICK_AND_RETRY",
+        "targetMac": "bbcc00000002"
+      }
+    },
+    {
+      "id": "active_cooldown_blocks_auto_trigger",
+      "trigger": "FOREGROUND_SCREEN_ON",
+      "mode": "PERSONAL_SEAMLESS",
+      "nowEpochSec": 10500,
+      "selfIp": "10.10.0.103",
+      "selfMac": "ccdd00000003",
+      "protectedMacs": ["aabb00000001"],
+      "preemptibleRules": [
+        { "mac": "bbcc00000002", "priority": 10, "alias": "Phone2" }
+      ],
+      "onlineDevices": [
+        { "mac": "aa:bb:00:00:00:01", "ip": "10.10.0.101", "loginTimeEpochSec": 8000 },
+        { "mac": "bb:cc:00:00:00:02", "ip": "10.10.0.102", "loginTimeEpochSec": 9000 }
+      ],
+      "state": {
+        "lastSelfKickEpochSec": 10100,
+        "recentKickConflictCount": 2,
+        "cooldownUntilEpochSec": 11000
+      },
+      "expected": {
+        "action": "HOLD_COOLDOWN",
+        "targetMac": null
+      }
+    },
+    {
+      "id": "manual_trigger_breaks_active_cooldown",
+      "trigger": "USER_MANUAL",
+      "mode": "PERSONAL_SEAMLESS",
+      "nowEpochSec": 10500,
+      "selfIp": "10.10.0.103",
+      "selfMac": "ccdd00000003",
+      "protectedMacs": ["aabb00000001"],
+      "preemptibleRules": [
+        { "mac": "bbcc00000002", "priority": 10, "alias": "Phone2" }
+      ],
+      "onlineDevices": [
+        { "mac": "aa:bb:00:00:00:01", "ip": "10.10.0.101", "loginTimeEpochSec": 8000 },
+        { "mac": "bb:cc:00:00:00:02", "ip": "10.10.0.102", "loginTimeEpochSec": 9000 }
+      ],
+      "state": {
+        "lastSelfKickEpochSec": 10100,
+        "recentKickConflictCount": 2,
+        "cooldownUntilEpochSec": 11000
+      },
+      "expected": {
+        "action": "KICK_AND_RETRY",
+        "targetMac": "bbcc00000002",
+        "cooldownCleared": true
+      }
+    }
+  ]
+}

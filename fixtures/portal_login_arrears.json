@@ -1,0 +1,8 @@
+{
+  "code": 500,
+  "message": "fail",
+  "data": {
+    "result": "fail",
+    "message": "用户已欠费停机，请充值后再试"
+  }
+}

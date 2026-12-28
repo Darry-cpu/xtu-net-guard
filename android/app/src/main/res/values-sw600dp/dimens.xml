@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Balanced airy tablet margins for multi-column Bento layouts -->
+    <dimen name="screen_horizontal_padding">56dp</dimen>
+    <dimen name="card_corner_radius">24dp</dimen>
+    <dimen name="hero_orb_size">120dp</dimen>
+</resources>

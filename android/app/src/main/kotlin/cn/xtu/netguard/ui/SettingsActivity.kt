@@ -1,0 +1,215 @@
+package cn.xtu.netguard.ui
+
+import android.appwidget.AppWidgetManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Intent
+import android.os.Bundle
+import android.view.View
+import android.widget.ImageButton
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import cn.xtu.netguard.R
+import cn.xtu.netguard.XtuNetGuardApp
+import cn.xtu.netguard.core.model.HandoverMode
+import cn.xtu.netguard.core.protocol.PortalAllowList
+import cn.xtu.netguard.core.util.ConfigSyncCodec
+import cn.xtu.netguard.core.util.SyncPayload
+import cn.xtu.netguard.service.NetGuardService
+import cn.xtu.netguard.service.StatusWidgetProvider
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.textfield.TextInputEditText
+
+class SettingsActivity : AppCompatActivity() {
+    private val app get() = application as XtuNetGuardApp
+
+    private lateinit var etStudentId: TextInputEditText
+    private lateinit var etPassword: TextInputEditText
+    private lateinit var swScreenOnHeartbeat: MaterialSwitch
+    private lateinit var swPersistentNotif: MaterialSwitch
+    private lateinit var swProtectLongestOnline: MaterialSwitch
+    private lateinit var swAutoDisableMobileMab: MaterialSwitch
+    private lateinit var swAutoCloseWifiOnSelfKick: MaterialSwitch
+
+    private lateinit var panelAdvanced: View
+    private lateinit var tvAdvancedArrow: TextView
+    private lateinit var etServiceOverride: TextInputEditText
+    private lateinit var tvAdvancedLogs: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_settings)
+
+        etStudentId = findViewById(R.id.etStudentId)
+        etPassword = findViewById(R.id.etPassword)
+        swScreenOnHeartbeat = findViewById(R.id.swScreenOnHeartbeat)
+        swPersistentNotif = findViewById(R.id.swPersistentNotif)
+        swProtectLongestOnline = findViewById(R.id.swProtectLongestOnline)
+        swAutoDisableMobileMab = findViewById(R.id.swAutoDisableMobileMab)
+        swAutoCloseWifiOnSelfKick = findViewById(R.id.swAutoCloseWifiOnSelfKick)
+
+        panelAdvanced = findViewById(R.id.panelAdvanced)
+        tvAdvancedArrow = findViewById(R.id.tvAdvancedArrow)
+        etServiceOverride = findViewById(R.id.etServiceOverride)
+        tvAdvancedLogs = findViewById(R.id.tvAdvancedLogs)
+
+        findViewById<ImageButton>(R.id.btnBack).setOnClickListener { finish() }
+
+        loadValues()
+        bindActions()
+    }
+
+    private fun loadValues() {
+        val creds = app.secureStore.loadCredentials()
+        if (creds != null) {
+            etStudentId.setText(creds.studentId)
+            etPassword.setText(creds.password)
+        }
+        swScreenOnHeartbeat.isChecked = app.settings.screenOnHeartbeatEnabled
+        swPersistentNotif.isChecked = app.settings.persistentNotificationEnabled
+        swProtectLongestOnline.isChecked = app.settings.protectLongestOnlineEnabled
+        swAutoDisableMobileMab.isChecked = app.settings.autoDisableMobileMab
+        swAutoCloseWifiOnSelfKick.isChecked = app.settings.autoCloseWifiAfterSelfKick
+        etServiceOverride.setText(app.settings.serviceOverride)
+        refreshLogs()
+    }
+
+    private fun bindActions() {
+        findViewById<MaterialButton>(R.id.btnSaveAccount).setOnClickListener {
+            val user = etStudentId.text?.toString()?.trim().orEmpty()
+            val pwd = etPassword.text?.toString().orEmpty()
+            if (user.isBlank() || pwd.isEmpty()) {
+                Toast.makeText(this, "请填写学号和密码", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            app.secureStore.saveCredentials(user, pwd)
+            app.secureStore.clearSelfSessionCookies()
+            app.settings.appendMaskedLog("已在设置页加密保存校园网账号", user, pwd)
+            Toast.makeText(this, "账号已加密保存", Toast.LENGTH_SHORT).show()
+            refreshLogs()
+        }
+
+        swScreenOnHeartbeat.setOnCheckedChangeListener { _, isChecked ->
+            app.settings.screenOnHeartbeatEnabled = isChecked
+        }
+
+        swPersistentNotif.setOnCheckedChangeListener { _, isChecked ->
+            app.settings.persistentNotificationEnabled = isChecked
+            if (isChecked) {
+                NetGuardService.start(this)
+                Toast.makeText(this, "已开启通知栏常驻一键救网", Toast.LENGTH_SHORT).show()
+            } else {
+                NetGuardService.stop(this)
+            }
+        }
+
+        swProtectLongestOnline.setOnCheckedChangeListener { _, isChecked ->
+            app.settings.protectLongestOnlineEnabled = isChecked
+        }
+
+        swAutoDisableMobileMab.setOnCheckedChangeListener { _, isChecked ->
+            app.settings.autoDisableMobileMab = isChecked
+        }
+
+        swAutoCloseWifiOnSelfKick.setOnCheckedChangeListener { _, isChecked ->
+            app.settings.autoCloseWifiAfterSelfKick = isChecked
+        }
+
+        findViewById<MaterialButton>(R.id.btnCopySyncCode).setOnClickListener {
+            val code = ConfigSyncCodec.encode(
+                SyncPayload(
+                    mode = app.settings.handoverMode,
+                    protectedMacs = app.settings.getProtectedMacs(),
+                    preemptibleRules = app.settings.getPreemptibleRules(),
+                )
+            )
+            val cm = getSystemService(ClipboardManager::class.java)
+            cm?.setPrimaryClip(ClipData.newPlainText("XTU Net Guard Sync", code))
+            Toast.makeText(this, "已复制同步口令（不含密码）", Toast.LENGTH_SHORT).show()
+        }
+
+        findViewById<MaterialButton>(R.id.btnImportSyncCode).setOnClickListener {
+            val cm = getSystemService(ClipboardManager::class.java)
+            val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+            val payload = ConfigSyncCodec.decode(clipText)
+            if (payload == null) {
+                Toast.makeText(this, "剪贴板里没找到有效同步口令", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            val modeLabel = if (payload.mode == HandoverMode.PERSONAL_SEAMLESS) "智能无感切换" else "安全确认模式"
+            GlassDialogHelper.showConfirm(
+                context = this,
+                title = "导入多端配置？",
+                message = "将同步切换模式为：$modeLabel",
+                confirmText = "立即同步",
+                cancelText = "取消",
+                onConfirm = {
+                    app.settings.handoverMode = payload.mode
+                    app.settings.clearProtectedMacs()
+                    payload.protectedMacs.forEach { app.settings.addProtectedMac(it) }
+                    Toast.makeText(this, "多端配置同步成功", Toast.LENGTH_SHORT).show()
+                },
+            )
+        }
+
+        findViewById<View>(R.id.rowOpenSelfServiceWeb).setOnClickListener {
+            startActivity(
+                Intent(this, PortalWebFallbackActivity::class.java)
+                    .putExtra(PortalWebFallbackActivity.EXTRA_URL, PortalAllowList.SELF_SERVICE_URL)
+            )
+        }
+
+        findViewById<View>(R.id.rowKeepAliveGuide).setOnClickListener {
+            startActivity(Intent(this, KeepAliveGuideActivity::class.java))
+        }
+
+        findViewById<View>(R.id.rowOnboardingGuide).setOnClickListener {
+            GlassDialogHelper.showOnboardingGuide(this) {
+                app.settings.onboardingCompleted = true
+            }
+        }
+
+        findViewById<MaterialButton>(R.id.btnPinWidget).setOnClickListener {
+            val awm = AppWidgetManager.getInstance(this)
+            val provider = ComponentName(this, StatusWidgetProvider::class.java)
+            if (awm.isRequestPinAppWidgetSupported) {
+                val ok = runCatching { awm.requestPinAppWidget(provider, null, null) }.getOrDefault(false)
+                if (ok) {
+                    Toast.makeText(this, "已呼出桌面小部件添加确认弹窗", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "请长按桌面空白处 -> 添加小部件 -> 找到 XTU Net Guard", Toast.LENGTH_LONG).show()
+                }
+            } else {
+                Toast.makeText(this, "当前桌面请长按空白处 -> 添加小部件 -> 找到 XTU Net Guard", Toast.LENGTH_LONG).show()
+            }
+        }
+
+        findViewById<View>(R.id.rowToggleAdvanced).setOnClickListener {
+            val expand = panelAdvanced.visibility != View.VISIBLE
+            panelAdvanced.visibility = if (expand) View.VISIBLE else View.GONE
+            tvAdvancedArrow.text = if (expand) "收起 ▴" else "展开 ▾"
+            if (expand) refreshLogs()
+        }
+
+        findViewById<MaterialButton>(R.id.btnSaveAdvanced).setOnClickListener {
+            app.settings.serviceOverride = etServiceOverride.text?.toString().orEmpty()
+            Toast.makeText(this, "高级选项已保存", Toast.LENGTH_SHORT).show()
+        }
+
+        findViewById<MaterialButton>(R.id.btnCopyDiag).setOnClickListener {
+            val creds = app.secureStore.loadCredentials()
+            val bundle = app.settings.buildDiagnosticBundle(creds?.studentId)
+            val cm = getSystemService(ClipboardManager::class.java)
+            cm?.setPrimaryClip(ClipData.newPlainText("XTU Net Guard Diagnostics", bundle))
+            Toast.makeText(this, "已复制脱敏诊断报告", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun refreshLogs() {
+        val logs = app.settings.getLogs()
+        tvAdvancedLogs.text = if (logs.isEmpty()) "暂无运行日志" else logs.asReversed().joinToString("\n")
+    }
+}

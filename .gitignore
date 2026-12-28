@@ -1,0 +1,37 @@
+# Secrets, keystores, and local credentials (NEVER commit!)
+*.jks
+*.keystore
+*.dpapi
+keystore.properties
+local.properties
+.env
+.env.*
+*secret*
+*credential*
+tools/capture_raw/
+tools/probe_config.json
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/*/build/
+android/.idea/
+android/*.iml
+android/captures/
+android/.cxx/
+
+# Windows / .NET / Rust
+windows/target/
+windows/dist/
+windows/*/bin/
+windows/*/obj/
+windows/.vs/
+*.user
+*.lnk
+
+# OS / IDE / Python
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+.venv/

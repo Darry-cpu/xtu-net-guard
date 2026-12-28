@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.XtuNetGuard" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/xtu_primary</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSurface">@color/xtu_card</item>
+        <item name="colorOnSurface">@color/xtu_text_primary</item>
+        <item name="colorOnSurfaceVariant">@color/xtu_text_secondary</item>
+        <item name="android:windowBackground">@color/xtu_bg</item>
+        <item name="android:statusBarColor">@color/xtu_bg</item>
+        <item name="android:navigationBarColor">@color/xtu_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowAnimationStyle">@style/XtuPageTransitions</item>
+    </style>
+
+    <style name="XtuPageTransitions" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/slide_in_right</item>
+        <item name="android:activityOpenExitAnimation">@anim/slide_out_left_parallax</item>
+        <item name="android:activityCloseEnterAnimation">@anim/slide_in_left_parallax</item>
+        <item name="android:activityCloseExitAnimation">@anim/slide_out_right</item>
+    </style>
+
+    <style name="XtuGlassDialogAnim">
+        <item name="android:windowEnterAnimation">@anim/dialog_pop_in</item>
+        <item name="android:windowExitAnimation">@anim/dialog_pop_out</item>
+    </style>
+</resources>

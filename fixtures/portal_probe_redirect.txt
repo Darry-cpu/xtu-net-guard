@@ -1,0 +1,2 @@
+HTTP/1.1 302 Found
+Location: https://zz.xtu.edu.cn/eportal/index.jsp?wlanuserip=10.10.0.101&wlanacname=776e154f4e46ba9648c96a73c8d36a07&ssid=&nasip=8a2882ecf31e329fafc8d6e52baccbe3&mac=aabbcc001122

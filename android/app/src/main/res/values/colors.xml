@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- BiliPai / Miuix Liquid Glass Light Palette harmonized with XTU Navy + Bell Gold icon -->
+    <color name="xtu_bg">#EEF3FA</color>
+    <color name="xtu_card">#F2FFFFFF</color>
+    <color name="xtu_card_elevated">#E5EEF9</color>
+    <color name="xtu_stroke">#D8E2F0</color>
+    <color name="xtu_glass_highlight">#FFFFFFFF</color>
+
+    <color name="xtu_primary">#183C85</color>
+    <color name="xtu_primary_soft">#1A183C85</color>
+    <color name="xtu_primary_dark">#122E68</color>
+    <color name="xtu_gold">#D99648</color>
+    <color name="xtu_gold_soft">#22D99648</color>
+
+    <color name="xtu_text_primary">#0F1B33</color>
+    <color name="xtu_text_secondary">#5B6B85</color>
+    <color name="xtu_text_muted">#8796AE</color>
+
+    <color name="xtu_status_online">#0EA571</color>
+    <color name="xtu_status_online_soft">#1E0EA571</color>
+    <color name="xtu_status_warn">#DF8B24</color>
+    <color name="xtu_status_warn_soft">#20DF8B24</color>
+    <color name="xtu_status_error">#E04343</color>
+    <color name="xtu_status_error_soft">#1EE04343</color>
+    <color name="xtu_status_idle">#64748B</color>
+    <color name="xtu_status_idle_soft">#1A64748B</color>
+
+    <color name="xtu_dialog_bg">#FAFFFFFF</color>
+    <color name="xtu_tonal_btn_bg">#E9EFF8</color>
+    <color name="xtu_tonal_btn_text">#334155</color>
+</resources>

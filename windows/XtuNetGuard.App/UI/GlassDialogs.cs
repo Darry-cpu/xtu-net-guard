@@ -306,8 +306,8 @@ public static class GlassDialogs
     {
         var steps = new (string Badge, string Title, string Body)[]
         {
-            ("新手引导 · 第 1 / 3 步", "一键直连湘大校园网（支持挂代理）",
-             "1. 在「设置」保存一次湘大学号和校园网密码（采用 Windows DPAPI 加密存储在本地，绝不上传第三方）。\n\n2. 每次开机、休眠唤醒或点击「一键连网」均自动绕过 Clash/系统代理直连校园网关，挂着梯子也丝毫不冲突。"),
+            ("新手引导 · 第 1 / 3 步", "一键直连湘大校园网",
+             "1. 在「设置」保存一次湘大学号和校园网密码（采用 Windows DPAPI 加密存储在本地，绝不上传第三方）。\n\n2. 每次开机、休眠唤醒或点击「一键连网」均自动识别真实物理校园网卡直连认证，简单省心。"),
             ("新手引导 · 第 2 / 3 步", "自动保护本电脑 + 联动手机端",
              "1. 本软件默认开启「登录后自动将本电脑标记为 [保护]」，并保持 240 秒轻量心跳防超时掉线。\n\n2. 配合安卓端 XTU Net Guard（关闭手机无感认证 MAB），你的手机和平板在满 2 台时将自动避开电脑、只互换移动端，电脑稳稳不掉线。"),
             ("新手引导 · 第 3 / 3 步", "系统托盘静默守护 & 小贴士",
@@ -385,5 +385,21 @@ public static class GlassDialogs
 
         Render();
         win.ShowDialog();
+    }
+
+    public static bool ShowUpdateAvailable(Window? owner, string currentVersion, XtuNetGuard.Core.Update.AppReleaseInfo release)
+    {
+        var cleanNotes = System.Text.RegularExpressions.Regex.Replace(release.Notes ?? "", @"#+\s*", "")
+            .Replace("**", "")
+            .Trim();
+        if (cleanNotes.Length > 360) cleanNotes = cleanNotes[..360] + "...";
+        if (string.IsNullOrWhiteSpace(cleanNotes)) cleanNotes = "包含体验优化与问题修复，建议更新至最新版本。";
+
+        return ShowConfirm(
+            owner,
+            $"发现新版本 {release.TagName}",
+            $"当前版本：v{currentVersion}  →  最新版：{release.TagName}\n\n{cleanNotes}",
+            confirmText: "前往下载更新",
+            cancelText: "忽略此版本");
     }
 }

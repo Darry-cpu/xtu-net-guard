@@ -16,6 +16,8 @@ public sealed class AppSettingsModel
     public bool ProtectLongestOnline { get; set; } = true;
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool OnboardingCompleted { get; set; } = false;
+    public long LastUpdateCheckEpochMs { get; set; } = 0;
+    public string IgnoredUpdateTag { get; set; } = "";
     public string ThemeMode { get; set; } = "Auto"; // Auto | Light | Dark
     public string ServiceOverride { get; set; } = "";
     public string LastSessionId { get; set; } = "";

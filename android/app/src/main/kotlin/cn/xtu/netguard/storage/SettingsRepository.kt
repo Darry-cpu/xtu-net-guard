@@ -46,6 +46,14 @@ class SettingsRepository(context: Context) {
         get() = prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
         set(value) = prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, value).apply()
 
+    var lastUpdateCheckMs: Long
+        get() = prefs.getLong(KEY_LAST_UPDATE_CHECK_MS, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_MS, value).apply()
+
+    var ignoredUpdateTag: String
+        get() = prefs.getString(KEY_IGNORED_UPDATE_TAG, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_IGNORED_UPDATE_TAG, value.trim()).apply()
+
     var manualOfflineLock: Boolean
         get() = prefs.getBoolean(KEY_MANUAL_OFFLINE_LOCK, false)
         set(value) = prefs.edit().putBoolean(KEY_MANUAL_OFFLINE_LOCK, value).apply()
@@ -235,6 +243,8 @@ class SettingsRepository(context: Context) {
         private const val KEY_AUTO_CLOSE_WIFI_SELF_KICK = "auto_close_wifi_self_kick"
         private const val KEY_AUTO_DISABLE_MOBILE_MAB = "auto_disable_mobile_mab"
         private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
+        private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
+        private const val KEY_IGNORED_UPDATE_TAG = "ignored_update_tag"
         private const val KEY_MANUAL_OFFLINE_LOCK = "manual_offline_lock"
         private const val KEY_PERSISTENT_NOTIF = "persistent_notif"
         private const val KEY_LAST_SESSION_ID = "last_session_id"

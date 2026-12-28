@@ -9,6 +9,7 @@ using XtuNetGuard.App.Services;
 using XtuNetGuard.App.UI;
 using XtuNetGuard.Core.Models;
 using XtuNetGuard.Core.Protocol;
+using XtuNetGuard.Core.Update;
 using XtuNetGuard.Core.Util;
 using Forms = System.Windows.Forms;
 using WpfBrush = System.Windows.Media.Brush;
@@ -58,7 +59,43 @@ public partial class MainWindow : Window
                 GlassDialogs.ShowOnboardingGuide(this);
                 _app.Settings.Update(s => s.OnboardingCompleted = true);
             }
+            else
+            {
+                _ = RunSilentUpdateCheckIfDueAsync(startMinimized);
+            }
         };
+    }
+
+    private async Task RunSilentUpdateCheckIfDueAsync(bool startMinimized)
+    {
+        if (!WindowsUpdateChecker.ShouldRunSilentAutoCheck(_app.Settings.Current.LastUpdateCheckEpochMs))
+            return;
+        await Task.Delay(2500);
+        var res = await WindowsUpdateChecker.CheckLatestReleaseAsync();
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (res.Status == UpdateCheckStatus.UpdateAvailable && res.Release is not null)
+        {
+            _app.Settings.Update(s => s.LastUpdateCheckEpochMs = nowMs);
+            if (res.Release.TagName == _app.Settings.Current.IgnoredUpdateTag) return;
+            Dispatcher.Invoke(() =>
+            {
+                if (startMinimized || !IsVisible)
+                {
+                    _trayIcon?.ShowBalloonTip(4000, $"发现新版本 {res.Release.TagName}", "打开主界面「设置 → 检查新版本」即可前往下载更新", Forms.ToolTipIcon.Info);
+                }
+                else
+                {
+                    if (GlassDialogs.ShowUpdateAvailable(this, WindowsUpdateChecker.CurrentVersion, res.Release))
+                        WindowsUpdateChecker.OpenReleasePage(res.Release);
+                    else
+                        _app.Settings.Update(s => s.IgnoredUpdateTag = res.Release.TagName);
+                }
+            });
+        }
+        else if (res.Status == UpdateCheckStatus.UpToDate)
+        {
+            _app.Settings.Update(s => s.LastUpdateCheckEpochMs = nowMs);
+        }
     }
 
     private WpfBrush Res(string key) => (WpfBrush)System.Windows.Application.Current.Resources[key];
@@ -497,6 +534,7 @@ public partial class MainWindow : Window
         ChkWakeReconnect.IsChecked = s.AutoReconnectOnWake;
         ChkCloseToTray.IsChecked = s.MinimizeToTrayOnClose;
         ChkAutoStart.IsChecked = SettingsStore.IsAutoStartEnabled();
+        BtnCheckUpdate.Content = $"检查新版本 (v{WindowsUpdateChecker.CurrentVersion})";
         TxtMaskedLogs.Text = s.MaskedLogs.Count == 0
             ? "暂无运行日志"
             : string.Join(Environment.NewLine, s.MaskedLogs.AsEnumerable().Reverse());
@@ -544,6 +582,39 @@ public partial class MainWindow : Window
         TxtDock2.Foreground = c2; IconDock2.Fill = c2;
         RenderSnapshot(_app.Coordinator.CurrentSnapshot);
         RenderModeCards();
+    }
+
+    private async void BtnCheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        BtnCheckUpdate.IsEnabled = false;
+        BtnCheckUpdate.Content = "正在检查更新...";
+        try
+        {
+            var res = await WindowsUpdateChecker.CheckLatestReleaseAsync();
+            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (res.Status == UpdateCheckStatus.UpdateAvailable && res.Release is not null)
+            {
+                _app.Settings.Update(s => s.LastUpdateCheckEpochMs = nowMs);
+                if (GlassDialogs.ShowUpdateAvailable(this, WindowsUpdateChecker.CurrentVersion, res.Release))
+                    WindowsUpdateChecker.OpenReleasePage(res.Release);
+                else
+                    _app.Settings.Update(s => s.IgnoredUpdateTag = res.Release.TagName);
+            }
+            else if (res.Status == UpdateCheckStatus.UpToDate)
+            {
+                _app.Settings.Update(s => s.LastUpdateCheckEpochMs = nowMs);
+                GlassDialogs.ShowConfirm(this, "已是最新版本", $"当前版本 v{WindowsUpdateChecker.CurrentVersion} 已是 GitHub 最新版本。", "好的", "关闭");
+            }
+            else
+            {
+                GlassDialogs.ShowConfirm(this, "检查更新失败", res.Message, "知道了", "关闭");
+            }
+        }
+        finally
+        {
+            BtnCheckUpdate.IsEnabled = true;
+            BtnCheckUpdate.Content = $"检查新版本 (v{WindowsUpdateChecker.CurrentVersion})";
+        }
     }
 
     private void BtnCreateDesktopShortcut_Click(object sender, RoutedEventArgs e)

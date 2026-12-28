@@ -242,7 +242,7 @@ object GlassDialogHelper {
             GuideStep(
                 iconRes = R.drawable.ic_brand_logo,
                 title = "一键直连湘大校园网",
-                body = "1. 只需保存一次湘大学号和校园网密码（硬件芯片加密保存在本机，绝不上传第三方）。\n\n2. 以后连上 XTU-STUDENT 或 XTU-FREE，点一下首页「一键连网」即可上网，挂着代理/梯子也完全不冲突。",
+                body = "1. 只需保存一次湘大学号和校园网密码（硬件芯片加密保存在本机，绝不上传第三方）。\n\n2. 以后连上 XTU-STUDENT 或 XTU-FREE，点一下首页「一键连网」即可直连认证上网，零定位权限、开箱即用。",
             ),
             GuideStep(
                 iconRes = R.drawable.ic_devices,
@@ -341,5 +341,36 @@ object GlassDialogHelper {
             setDimAmount(0.48f)
         }
         dialog.show()
+    }
+
+    /**
+     * Liquid-Glass update available dialog showing version jump, release notes,
+     * and one-tap redirect to GitHub Releases.
+     */
+    fun showUpdateAvailable(
+        context: Context,
+        currentVersion: String,
+        release: cn.xtu.netguard.core.update.AppReleaseInfo,
+        onDownload: () -> Unit,
+        onIgnoreVersion: () -> Unit,
+    ) {
+        val cleanNotes = release.notes
+            .replace(Regex("""#+\s*"""), "")
+            .replace("**", "")
+            .trim()
+            .take(360)
+            .ifBlank { "包含体验优化与问题修复，建议更新至最新版本。" }
+        val message = "当前版本：v$currentVersion  →  最新版：${release.tagName}\n\n$cleanNotes"
+
+        showConfirm(
+            context = context,
+            title = "发现新版本 ${release.tagName}",
+            message = message,
+            confirmText = "前往下载更新",
+            cancelText = "忽略此版本",
+            iconRes = R.drawable.ic_brand_logo,
+            onConfirm = onDownload,
+            onCancel = onIgnoreVersion,
+        )
     }
 }

@@ -118,7 +118,7 @@
                                 <StackPanel Grid.Column="1" Margin="26,0,22,0" VerticalAlignment="Center">
                                     <TextBlock x:Name="TxtHeroTitle" Text="正在检查网络..." FontSize="25" FontWeight="Bold"
                                                Foreground="{DynamicResource XtuTextPrimary}"/>
-                                    <TextBlock x:Name="TxtHeroSub" Text="绕过系统代理直连校园网关 · 守护主力电脑"
+                                    <TextBlock x:Name="TxtHeroSub" Text="直连校园认证网关 · 守护主力电脑"
                                                Margin="0,6,0,0" FontSize="13.5" Foreground="{DynamicResource XtuTextSecondary}" TextWrapping="Wrap"/>
                                     <Border x:Name="PillHeroBadge" Margin="0,12,0,0" HorizontalAlignment="Left"
                                             CornerRadius="12" Background="{DynamicResource XtuStatusOnlineSoft}" Padding="12,4">
@@ -315,6 +315,7 @@
                                 <TextBlock Text="快捷图标 · 多端同步 · 诊断日志" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource XtuTextPrimary}"/>
                                 <TextBlock Text="与安卓版 XTU Net Guard 同步口令完全互通（不含密码）；也可随时重新生成桌面快捷图标。" Margin="0,4,0,14" FontSize="12" Foreground="{DynamicResource XtuTextSecondary}"/>
                                 <WrapPanel>
+                                    <Button x:Name="BtnCheckUpdate" Content="检查新版本 (v1.0.0)" Margin="0,0,10,8" Style="{StaticResource PillTonalButton}" Click="BtnCheckUpdate_Click"/>
                                     <Button Content="创建桌面快捷图标" Margin="0,0,10,8" Style="{StaticResource PillTonalButton}" Click="BtnCreateDesktopShortcut_Click"/>
                                     <Button Content="复制同步口令" Margin="0,0,10,8" Style="{StaticResource PillTonalButton}" Click="BtnCopySync_Click"/>
                                     <Button Content="粘贴导入同步" Margin="0,0,10,8" Height="36" Padding="16,0" FontSize="12.5" Style="{StaticResource PillPrimaryButton}" Click="BtnImportSync_Click"/>

@@ -267,4 +267,29 @@ class XtuSelfServiceClientTest {
         assertEquals("self", captured?.headers?.get("clientType"))
         assertTrue(captured?.body.orEmpty().contains("ns-uuid-9988"))
     }
+
+    @Test
+    fun `release update parser compares semver and picks apk asset`() {
+        assertTrue(cn.xtu.netguard.core.update.ReleaseUpdateParser.isNewer("1.0.0", "v1.0.1"))
+        assertTrue(cn.xtu.netguard.core.update.ReleaseUpdateParser.isNewer("1.2.2", "v1.2.10"))
+        assertEquals(0, cn.xtu.netguard.core.update.ReleaseUpdateParser.compareVersions("1.0.0", "v1.0.0"))
+        assertTrue(!cn.xtu.netguard.core.update.ReleaseUpdateParser.isNewer("1.1.0", "v1.0.9"))
+
+        val json = """
+            {
+              "tag_name": "v1.1.0",
+              "name": "XTU Net Guard v1.1.0",
+              "body": "新增功能 A",
+              "html_url": "https://github.com/Darry-cpu/xtu-net-guard/releases/tag/v1.1.0",
+              "assets": [
+                {"name": "XTU-Net-Guard-v1.1.0-Windows-x64.zip", "browser_download_url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.1.0/win.zip"},
+                {"name": "XTU-Net-Guard-v1.1.0-Android.apk", "browser_download_url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.1.0/app.apk"}
+              ]
+            }
+        """.trimIndent()
+        val parsed = cn.xtu.netguard.core.update.ReleaseUpdateParser.parseGithubLatestRelease(json, ".apk")!!
+        assertEquals("v1.1.0", parsed.tagName)
+        assertEquals("1.1.0", parsed.versionName)
+        assertTrue(parsed.downloadUrl.endsWith("app.apk"))
+    }
 }

@@ -135,5 +135,16 @@ Check("Desensitizer masks student ID, password, private IP and MAC", () =>
     AssertEq(true, masked.Contains("172.17.*.*.85"));
 });
 
+Check("ReleaseUpdateParser compares semver and picks Windows zip asset", () =>
+{
+    AssertEq(true, XtuNetGuard.Core.Update.ReleaseUpdateParser.IsNewer("1.0.0", "v1.0.1"));
+    AssertEq(true, XtuNetGuard.Core.Update.ReleaseUpdateParser.IsNewer("1.2.2", "v1.2.10"));
+    AssertEq(false, XtuNetGuard.Core.Update.ReleaseUpdateParser.IsNewer("1.0.0", "v1.0.0"));
+    var json = """{"tag_name":"v1.1.0","name":"v1.1.0","body":"修复若干问题","html_url":"https://github.com/Darry-cpu/xtu-net-guard/releases/tag/v1.1.0","assets":[{"name":"XTU-Net-Guard-v1.1.0-Windows-x64.zip","browser_download_url":"https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.1.0/win.zip"}]}""";
+    var info = XtuNetGuard.Core.Update.ReleaseUpdateParser.ParseGithubLatestRelease(json, ".zip")!;
+    AssertEq("v1.1.0", info.TagName);
+    AssertEq(true, info.DownloadUrl.EndsWith("win.zip"));
+});
+
 Console.WriteLine($"\nSummary: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

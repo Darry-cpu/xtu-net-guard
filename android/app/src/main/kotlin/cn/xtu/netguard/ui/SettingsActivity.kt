@@ -11,14 +11,18 @@ import android.widget.ImageButton
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
 import cn.xtu.netguard.R
 import cn.xtu.netguard.XtuNetGuardApp
 import cn.xtu.netguard.core.model.HandoverMode
 import cn.xtu.netguard.core.protocol.PortalAllowList
+import cn.xtu.netguard.core.update.UpdateCheckResult
 import cn.xtu.netguard.core.util.ConfigSyncCodec
 import cn.xtu.netguard.core.util.SyncPayload
+import cn.xtu.netguard.service.AppUpdateChecker
 import cn.xtu.netguard.service.NetGuardService
 import cn.xtu.netguard.service.StatusWidgetProvider
+import kotlinx.coroutines.launch
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
@@ -169,6 +173,37 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<View>(R.id.rowOnboardingGuide).setOnClickListener {
             GlassDialogHelper.showOnboardingGuide(this) {
                 app.settings.onboardingCompleted = true
+            }
+        }
+
+        val tvVersionSub = findViewById<TextView>(R.id.tvAppVersionSub)
+        val installedVer = AppUpdateChecker.getInstalledVersionName(this)
+        tvVersionSub.text = "当前版本 v$installedVer · 点击检查 GitHub 新版本"
+        findViewById<View>(R.id.rowCheckUpdate).setOnClickListener {
+            tvVersionSub.text = "正在检查 GitHub 最新版本..."
+            lifecycleScope.launch {
+                when (val res = AppUpdateChecker.checkLatestRelease(this@SettingsActivity)) {
+                    is UpdateCheckResult.UpdateAvailable -> {
+                        app.settings.lastUpdateCheckMs = System.currentTimeMillis()
+                        tvVersionSub.text = "发现新版本 ${res.release.tagName}（当前 v$installedVer）"
+                        GlassDialogHelper.showUpdateAvailable(
+                            context = this@SettingsActivity,
+                            currentVersion = installedVer,
+                            release = res.release,
+                            onDownload = { AppUpdateChecker.openReleaseDownload(this@SettingsActivity, res.release) },
+                            onIgnoreVersion = { app.settings.ignoredUpdateTag = res.release.tagName },
+                        )
+                    }
+                    is UpdateCheckResult.UpToDate -> {
+                        app.settings.lastUpdateCheckMs = System.currentTimeMillis()
+                        tvVersionSub.text = "当前已是最新版本 (v$installedVer)"
+                        Toast.makeText(this@SettingsActivity, "当前已是最新版本 (v$installedVer)", Toast.LENGTH_SHORT).show()
+                    }
+                    is UpdateCheckResult.Error -> {
+                        tvVersionSub.text = "当前版本 v$installedVer · 点击重试检查更新"
+                        Toast.makeText(this@SettingsActivity, res.message, Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
         }
 

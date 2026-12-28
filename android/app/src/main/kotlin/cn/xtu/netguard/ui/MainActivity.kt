@@ -32,10 +32,12 @@ import cn.xtu.netguard.core.model.HandoverMode
 import cn.xtu.netguard.core.model.HandoverTrigger
 import cn.xtu.netguard.core.model.OnlineDevice
 import cn.xtu.netguard.core.protocol.SelfServiceResult
+import cn.xtu.netguard.core.update.UpdateCheckResult
 import cn.xtu.netguard.core.util.MacNormalizer
 import cn.xtu.netguard.net.LocalTrafficMonitor
 import cn.xtu.netguard.net.WifiControlHelper
 import cn.xtu.netguard.net.WifiDisableOutcome
+import cn.xtu.netguard.service.AppUpdateChecker
 import cn.xtu.netguard.service.GuardSnapshot
 import cn.xtu.netguard.service.GuardUiState
 import cn.xtu.netguard.storage.MonthlyTrafficSnapshot
@@ -130,6 +132,30 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }, 350L)
+        } else {
+            runSilentUpdateCheckIfDue()
+        }
+    }
+
+    private fun runSilentUpdateCheckIfDue() {
+        if (!AppUpdateChecker.shouldRunSilentAutoCheck(app.settings.lastUpdateCheckMs)) return
+        lifecycleScope.launch {
+            delay(2_000L)
+            val res = AppUpdateChecker.checkLatestRelease(this@MainActivity)
+            if (res is UpdateCheckResult.UpdateAvailable) {
+                app.settings.lastUpdateCheckMs = System.currentTimeMillis()
+                if (res.release.tagName != app.settings.ignoredUpdateTag && !isFinishing && !isDestroyed) {
+                    GlassDialogHelper.showUpdateAvailable(
+                        context = this@MainActivity,
+                        currentVersion = AppUpdateChecker.getInstalledVersionName(this@MainActivity),
+                        release = res.release,
+                        onDownload = { AppUpdateChecker.openReleaseDownload(this@MainActivity, res.release) },
+                        onIgnoreVersion = { app.settings.ignoredUpdateTag = res.release.tagName },
+                    )
+                }
+            } else if (res is UpdateCheckResult.UpToDate) {
+                app.settings.lastUpdateCheckMs = System.currentTimeMillis()
+            }
         }
     }
 

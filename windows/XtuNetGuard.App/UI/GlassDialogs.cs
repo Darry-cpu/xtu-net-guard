@@ -30,17 +30,22 @@ public static class GlassDialogs
 
     private static Window CreateGlassShell(Window? owner, double width, out StackPanel content)
     {
+        // Guard against --minimized / hidden owner windows (setting Owner on an unshown Window throws InvalidOperationException!)
+        bool validOwner = owner is not null &&
+                          owner.IsVisible &&
+                          new System.Windows.Interop.WindowInteropHelper(owner).Handle != IntPtr.Zero;
         var win = new Window
         {
-            Owner = owner,
+            Owner = validOwner ? owner : null,
             WindowStyle = WindowStyle.None,
             AllowsTransparency = true,
             Background = System.Windows.Media.Brushes.Transparent,
             ResizeMode = ResizeMode.NoResize,
             SizeToContent = SizeToContent.Height,
             Width = width,
-            ShowInTaskbar = false,
-            WindowStartupLocation = owner is not null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen
+            ShowInTaskbar = !validOwner,
+            Topmost = !validOwner,
+            WindowStartupLocation = validOwner ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen
         };
 
         var outer = new Border
@@ -652,6 +657,7 @@ public static class GlassDialogs
             }
 
             downloadCts?.Cancel();
+            downloadCts?.Dispose();
             downloadCts = new CancellationTokenSource();
             var ct = downloadCts.Token;
 
@@ -794,7 +800,12 @@ public static class GlassDialogs
             result = UpdateDialogAction.Skipped;
             win.Close();
         };
-        win.Closed += (_, _) => downloadCts?.Cancel();
+        win.Closed += (_, _) =>
+        {
+            downloadCts?.Cancel();
+            downloadCts?.Dispose();
+            downloadCts = null;
+        };
 
         win.ShowDialog();
         return result;

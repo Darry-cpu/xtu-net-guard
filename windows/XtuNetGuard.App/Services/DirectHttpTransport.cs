@@ -108,6 +108,7 @@ internal static class WindowsNetworkProfileReader
         }
 
         var result = new Dictionary<Guid, (string, bool)>();
+        bool readSucceeded = false;
         INetworkListManager? nlm = null;
         IEnumerable? conns = null;
         try
@@ -123,7 +124,7 @@ internal static class WindowsNetworkProfileReader
                     if (conn is null) continue;
                     var adapterId = conn.GetAdapterId();
                     net = conn.GetNetwork();
-                    var name = net?.GetName() ?? "";
+                    var name = (net?.GetName() ?? "").Trim();
                     bool metered = false;
                     try
                     {
@@ -135,7 +136,13 @@ internal static class WindowsNetworkProfileReader
                         }
                     }
                     catch { }
-                    result[adapterId] = (name.Trim(), metered);
+                    // Prefer non-empty profile names instead of letting an inactive/unnamed connection overwrite a real SSID
+                    if (!result.TryGetValue(adapterId, out var existing) ||
+                        (!string.IsNullOrEmpty(name) && string.IsNullOrEmpty(existing.Item1)) ||
+                        (conn.IsConnected && !string.IsNullOrEmpty(name)))
+                    {
+                        result[adapterId] = (name, metered);
+                    }
                 }
                 catch { }
                 finally
@@ -144,6 +151,7 @@ internal static class WindowsNetworkProfileReader
                     if (conn is not null && Marshal.IsComObject(conn)) try { Marshal.ReleaseComObject(conn); } catch { }
                 }
             }
+            readSucceeded = true;
         }
         catch { }
         finally
@@ -152,10 +160,13 @@ internal static class WindowsNetworkProfileReader
             if (nlm is not null && Marshal.IsComObject(nlm)) try { Marshal.ReleaseComObject(nlm); } catch { }
         }
 
-        lock (CacheLock)
+        if (readSucceeded)
         {
-            _cached = result;
-            _cachedAtTicks = Environment.TickCount64;
+            lock (CacheLock)
+            {
+                _cached = result;
+                _cachedAtTicks = Environment.TickCount64;
+            }
         }
         return result;
     }
@@ -175,10 +186,13 @@ public sealed class DirectHttpTransport : IHttpTransport, IDisposable
     private static readonly string[] VpnTunKeywords =
     [
         "clash", "mihomo", "wintun", "wireguard", "tailscale", "zerotier",
-        "tap-windows", "tun", "vpn", "sing-box", "v2ray", "meta", "nekoray",
+        "tap-windows", "vpn", "sing-box", "v2ray", "nekoray",
         "flclash", "nexgen", "hiddify", "shadowsocks", "surge", "sangfor",
         "easyconnect", "anyconnect", "openvpn", "mullvad", "warp"
     ];
+
+    private static readonly System.Text.RegularExpressions.Regex VpnWordBoundaryRegex =
+        new(@"\b(?:tun|meta|tap)\d*\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
     private static readonly string[] VirtualVmKeywords =
     [
@@ -314,18 +328,20 @@ public sealed class DirectHttpTransport : IHttpTransport, IDisposable
             using var udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
             udp.SetSocketOption(SocketOptionLevel.IP, (SocketOptionName)IpUnicastIfOption, IPAddress.HostToNetworkOrder(ifIndex));
             udp.Bind(new IPEndPoint(localIp, 0));
+            // Connect locks the UDP socket to dnsServer:53 so stray packets from other peers are rejected by the kernel
+            udp.Connect(new IPEndPoint(dnsServer, 53));
 
             ushort txId = (ushort)Random.Shared.Next(1, 65535);
             var query = BuildDnsAQueryPacket(host, txId);
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(outerCt);
-            cts.CancelAfter(900);
+            cts.CancelAfter(600);
 
-            await udp.SendToAsync(query, SocketFlags.None, new IPEndPoint(dnsServer, 53), cts.Token).ConfigureAwait(false);
+            await udp.SendAsync(query, SocketFlags.None, cts.Token).ConfigureAwait(false);
 
             var buf = new byte[512];
-            var recv = await udp.ReceiveFromAsync(buf, SocketFlags.None, new IPEndPoint(IPAddress.Any, 0), cts.Token).ConfigureAwait(false);
-            return ParseFirstARecord(buf, recv.ReceivedBytes, txId);
+            int received = await udp.ReceiveAsync(buf, SocketFlags.None, cts.Token).ConfigureAwait(false);
+            return ParseFirstARecord(buf, received, txId);
         }
         catch
         {
@@ -362,6 +378,8 @@ public sealed class DirectHttpTransport : IHttpTransport, IDisposable
         if (len < 12) return null;
         ushort id = (ushort)((buf[0] << 8) | buf[1]);
         if (id != expectedTxId) return null;
+        // Require QR=1 (response) and RCODE=0 (NOERROR)
+        if ((buf[2] & 0x80) == 0 || (buf[3] & 0x0F) != 0) return null;
         int qdCount = (buf[4] << 8) | buf[5];
         int anCount = (buf[6] << 8) | buf[7];
         if (anCount <= 0) return null;
@@ -403,7 +421,9 @@ public sealed class DirectHttpTransport : IHttpTransport, IDisposable
         {
             byte b = buf[pos];
             if (b == 0) return pos + 1;
-            if ((b & 0xC0) == 0xC0) return pos + 2; // Compression pointer
+            int prefix = b & 0xC0;
+            if (prefix == 0xC0) return pos + 2 <= len ? pos + 2 : -1; // Compression pointer
+            if (prefix != 0) return -1; // Invalid RFC 1035 label bits
             pos += 1 + b;
         }
         return -1;
@@ -467,103 +487,132 @@ public sealed class DirectHttpTransport : IHttpTransport, IDisposable
             : new Dictionary<Guid, (string ProfileName, bool IsMetered)>();
         var candidates = new List<(NetworkInterface Nic, PhysicalNicInfo Info, int Score)>();
 
-        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        NetworkInterface[] allNics;
+        try { allNics = NetworkInterface.GetAllNetworkInterfaces(); }
+        catch { return null; }
+
+        foreach (var nic in allNics)
         {
-            if (nic.OperationalStatus != OperationalStatus.Up) continue;
-            if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
-
-            var desc = $"{nic.Name} {nic.Description}".ToLowerInvariant();
-            var props = nic.GetIPProperties();
-            var unicastV4 = props.UnicastAddresses
-                .FirstOrDefault(u => u.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(u.Address));
-            var ipv4 = unicastV4?.Address.ToString() ?? "";
-
-            bool isPropVirtual = (int)nic.NetworkInterfaceType == 53;
-            bool isFakeIpRange = ipv4.StartsWith("198.18.", StringComparison.Ordinal) || ipv4.StartsWith("198.19.", StringComparison.Ordinal);
-
-            if (VpnTunKeywords.Any(k => desc.Contains(k, StringComparison.Ordinal)) || isPropVirtual || isFakeIpRange)
-            {
-                vpnOrProxy = true;
-                continue;
-            }
-            if (VirtualVmKeywords.Any(k => desc.Contains(k, StringComparison.Ordinal)))
-                continue;
-
-            var macBytes = nic.GetPhysicalAddress().GetAddressBytes();
-            if (macBytes.Length != 6 || macBytes.All(b => b == 0))
-                continue; // Virtual / TUN adapters have empty or all-zero MAC
-
-            if (string.IsNullOrWhiteSpace(ipv4) || PortalClient.IsFakeOrVirtualIp(ipv4))
-                continue;
-
-            int ifIndex = 0;
-            try { ifIndex = props.GetIPv4Properties().Index; } catch { }
-
-            var gw = props.GatewayAddresses
-                .Select(g => g.Address)
-                .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a))
-                ?.ToString() ?? "";
-
-            var dnsList = props.DnsAddresses
-                .Where(a => a.AddressFamily == AddressFamily.InterNetwork && !PortalClient.IsFakeOrVirtualIp(a.ToString()))
-                .Select(a => a.ToString())
-                .Distinct()
-                .ToList();
-
-            var isWifi = nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ||
-                         desc.Contains("wi-fi", StringComparison.Ordinal) ||
-                         desc.Contains("wlan", StringComparison.Ordinal) ||
-                         desc.Contains("wireless", StringComparison.Ordinal);
-
-            var mac = BitConverter.ToString(macBytes).Replace("-", "").ToLowerInvariant();
-            int prefixLen = unicastV4?.PrefixLength ?? 0;
-
-            string profileName = "";
-            bool isMetered = false;
-            if (Guid.TryParse(nic.Id, out var adapterGuid) && profiles.TryGetValue(adapterGuid, out var prof))
-            {
-                profileName = prof.ProfileName;
-                isMetered = prof.IsMetered;
-            }
-
-            long rx = 0, tx = 0;
             try
             {
-                var stats = nic.GetIPv4Statistics();
-                rx = Math.Max(0L, stats.BytesReceived);
-                tx = Math.Max(0L, stats.BytesSent);
+                if (nic.OperationalStatus != OperationalStatus.Up) continue;
+                if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
+
+                var desc = $"{nic.Name} {nic.Description}".ToLowerInvariant();
+                var props = nic.GetIPProperties();
+                var v4Addrs = props.UnicastAddresses
+                    .Where(u => u.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(u.Address))
+                    .ToList();
+                bool isFakeIpRange = v4Addrs.Any(u =>
+                {
+                    var s = u.Address.ToString();
+                    return s.StartsWith("198.18.", StringComparison.Ordinal) || s.StartsWith("198.19.", StringComparison.Ordinal);
+                });
+                var unicastV4 = v4Addrs.FirstOrDefault(u => !PortalClient.IsFakeOrVirtualIp(u.Address.ToString()))
+                                ?? v4Addrs.FirstOrDefault();
+                var ipv4 = unicastV4?.Address.ToString() ?? "";
+
+                bool isPropVirtual = (int)nic.NetworkInterfaceType == 53;
+
+                if (VpnTunKeywords.Any(k => desc.Contains(k, StringComparison.Ordinal)) ||
+                    VpnWordBoundaryRegex.IsMatch(desc) || isPropVirtual || isFakeIpRange)
+                {
+                    vpnOrProxy = true;
+                    continue;
+                }
+                if (VirtualVmKeywords.Any(k => desc.Contains(k, StringComparison.Ordinal)))
+                    continue;
+
+                var macBytes = nic.GetPhysicalAddress().GetAddressBytes();
+                if (macBytes.Length != 6 || macBytes.All(b => b == 0))
+                    continue; // Virtual / TUN adapters have empty or all-zero MAC
+
+                if (string.IsNullOrWhiteSpace(ipv4) || PortalClient.IsFakeOrVirtualIp(ipv4))
+                    continue;
+
+                int ifIndex = 0;
+                try { ifIndex = props.GetIPv4Properties().Index; } catch { }
+
+                var gw = props.GatewayAddresses
+                    .Select(g => g.Address)
+                    .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a))
+                    ?.ToString() ?? "";
+
+                var dnsList = props.DnsAddresses
+                    .Where(a => a.AddressFamily == AddressFamily.InterNetwork && !PortalClient.IsFakeOrVirtualIp(a.ToString()))
+                    .Select(a => a.ToString())
+                    .Distinct()
+                    .ToList();
+
+                var isWifi = nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ||
+                             desc.Contains("wi-fi", StringComparison.Ordinal) ||
+                             desc.Contains("wlan", StringComparison.Ordinal) ||
+                             desc.Contains("wireless", StringComparison.Ordinal);
+
+                var mac = BitConverter.ToString(macBytes).Replace("-", "").ToLowerInvariant();
+                int prefixLen = unicastV4?.PrefixLength ?? 0;
+
+                string profileName = "";
+                bool isMetered = false;
+                if (Guid.TryParse(nic.Id, out var adapterGuid) && profiles.TryGetValue(adapterGuid, out var prof))
+                {
+                    profileName = prof.ProfileName;
+                    isMetered = prof.IsMetered;
+                }
+
+                long rx = 0, tx = 0;
+                try
+                {
+                    // GetIPStatistics() returns 64-bit IPv4 + IPv6 total bytes (covers dual-stack CERNET IPv6 traffic too)
+                    var stats = nic.GetIPStatistics();
+                    rx = Math.Max(0L, stats.BytesReceived);
+                    tx = Math.Max(0L, stats.BytesSent);
+                }
+                catch
+                {
+                    try
+                    {
+                        var v4 = nic.GetIPv4Statistics();
+                        rx = Math.Max(0L, v4.BytesReceived);
+                        tx = Math.Max(0L, v4.BytesSent);
+                    }
+                    catch { }
+                }
+
+                var info = new PhysicalNicInfo(
+                    Name: nic.Name,
+                    InterfaceIndex: ifIndex,
+                    AdapterId: nic.Id,
+                    Ipv4: ipv4,
+                    PrefixLength: prefixLen,
+                    GatewayIpv4: gw,
+                    DnsServers: dnsList,
+                    DnsSuffix: props.DnsSuffix ?? "",
+                    Mac: mac,
+                    IsWifi: isWifi,
+                    ProfileName: profileName,
+                    IsMetered: isMetered,
+                    VpnOrProxyActive: false, // Filled after scanning all adapters
+                    BytesReceived: rx,
+                    BytesSent: tx
+                );
+
+                var ctx = info.ToCampusContext();
+                int score = 0;
+                if (PortalClient.IsXtuProfileName(profileName)) score += 400;
+                if (PortalClient.HasXtuCampusDns(ctx)) score += 300;
+                if (!PortalClient.IsLikelyMobileHotspot(ctx) && PortalClient.IsLikelyXtuCampusSubnet(ipv4, isMetered: false)) score += 180;
+                if (!string.IsNullOrWhiteSpace(gw)) score += 60;
+                if (nic.NetworkInterfaceType == NetworkInterfaceType.Ethernet) score += 25;
+                if (isWifi) score += 15;
+                if (PortalClient.IsLikelyMobileHotspot(ctx)) score -= 120;
+
+                candidates.Add((nic, info, score));
             }
-            catch { }
-
-            var info = new PhysicalNicInfo(
-                Name: nic.Name,
-                InterfaceIndex: ifIndex,
-                AdapterId: nic.Id,
-                Ipv4: ipv4,
-                PrefixLength: prefixLen,
-                GatewayIpv4: gw,
-                DnsServers: dnsList,
-                DnsSuffix: props.DnsSuffix ?? "",
-                Mac: mac,
-                IsWifi: isWifi,
-                ProfileName: profileName,
-                IsMetered: isMetered,
-                VpnOrProxyActive: false, // Filled after scanning all adapters
-                BytesReceived: rx,
-                BytesSent: tx
-            );
-
-            var ctx = info.ToCampusContext();
-            int score = 0;
-            if (PortalClient.IsXtuProfileName(profileName)) score += 400;
-            if (PortalClient.HasXtuCampusDns(ctx)) score += 300;
-            if (!PortalClient.IsLikelyMobileHotspot(ctx) && PortalClient.IsLikelyXtuCampusSubnet(ipv4, isMetered: false)) score += 180;
-            if (!string.IsNullOrWhiteSpace(gw)) score += 60;
-            if (nic.NetworkInterfaceType == NetworkInterfaceType.Ethernet) score += 25;
-            if (isWifi) score += 15;
-            if (PortalClient.IsLikelyMobileHotspot(ctx)) score -= 120;
-
-            candidates.Add((nic, info, score));
+            catch
+            {
+                // Ignore transient NetworkInformationException while an adapter is appearing/disappearing
+            }
         }
 
         if (candidates.Count == 0) return null;

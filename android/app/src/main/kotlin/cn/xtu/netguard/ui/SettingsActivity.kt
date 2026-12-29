@@ -43,6 +43,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var tvAdvancedArrow: TextView
     private lateinit var etServiceOverride: TextInputEditText
     private lateinit var tvAdvancedLogs: TextView
+    private var isCheckingUpdate: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -111,12 +112,20 @@ class SettingsActivity : AppCompatActivity() {
 
         swPersistentNotif.setOnCheckedChangeListener { v, isChecked ->
             HapticHelper.toggle(v, isChecked)
-            app.settings.persistentNotificationEnabled = isChecked
             if (isChecked) {
-                NetGuardService.start(this)
-                Toast.makeText(this, "已开启通知栏常驻一键救网", Toast.LENGTH_SHORT).show()
+                val started = runCatching { NetGuardService.start(this); true }.getOrDefault(false)
+                if (started) {
+                    app.settings.persistentNotificationEnabled = true
+                    Toast.makeText(this, "已开启通知栏常驻一键救网", Toast.LENGTH_SHORT).show()
+                } else {
+                    app.settings.persistentNotificationEnabled = false
+                    swPersistentNotif.isChecked = false
+                    HapticHelper.reject(v)
+                    Toast.makeText(this, "系统暂不允许启动常驻前台服务，请先在应用详情开启自启动与通知权限", Toast.LENGTH_LONG).show()
+                }
             } else {
-                NetGuardService.stop(this)
+                app.settings.persistentNotificationEnabled = false
+                runCatching { NetGuardService.stop(this) }
             }
         }
 
@@ -178,6 +187,10 @@ class SettingsActivity : AppCompatActivity() {
                     app.settings.handoverMode = payload.mode
                     app.settings.clearProtectedMacs()
                     payload.protectedMacs.forEach { mac -> app.settings.addProtectedMac(mac) }
+                    app.settings.clearPreemptibleRules()
+                    payload.preemptibleRules.forEach { rule ->
+                        app.settings.addPreemptibleRule(rule.mac, rule.priority, rule.alias)
+                    }
                     Toast.makeText(this, "多端配置同步成功", Toast.LENGTH_SHORT).show()
                 },
             )
@@ -207,33 +220,39 @@ class SettingsActivity : AppCompatActivity() {
         val installedVer = AppUpdateChecker.getInstalledVersionName(this)
         tvVersionSub.text = "当前版本 v$installedVer · 点击检查新版本"
         findViewById<View>(R.id.rowCheckUpdate).setOnClickListener { rowView ->
+            if (isCheckingUpdate) return@setOnClickListener
+            isCheckingUpdate = true
             HapticHelper.click(rowView)
             tvVersionSub.text = "正在检查最新版本..."
             lifecycleScope.launch {
-                when (val res = AppUpdateChecker.checkLatestRelease(this@SettingsActivity)) {
-                    is UpdateCheckResult.UpdateAvailable -> {
-                        HapticHelper.confirm(rowView)
-                        app.settings.lastUpdateCheckMs = System.currentTimeMillis()
-                        tvVersionSub.text = "发现新版本 ${res.release.tagName}（当前 v$installedVer）"
-                        GlassDialogHelper.showUpdateAvailable(
-                            context = this@SettingsActivity,
-                            scope = lifecycleScope,
-                            currentVersion = installedVer,
-                            release = res.release,
-                            onIgnoreVersion = { app.settings.ignoredUpdateTag = res.release.tagName },
-                        )
+                try {
+                    when (val res = AppUpdateChecker.checkLatestRelease(this@SettingsActivity)) {
+                        is UpdateCheckResult.UpdateAvailable -> {
+                            HapticHelper.confirm(rowView)
+                            app.settings.lastUpdateCheckMs = System.currentTimeMillis()
+                            tvVersionSub.text = "发现新版本 ${res.release.tagName}（当前 v$installedVer）"
+                            GlassDialogHelper.showUpdateAvailable(
+                                context = this@SettingsActivity,
+                                scope = lifecycleScope,
+                                currentVersion = installedVer,
+                                release = res.release,
+                                onIgnoreVersion = { app.settings.ignoredUpdateTag = res.release.tagName },
+                            )
+                        }
+                        is UpdateCheckResult.UpToDate -> {
+                            HapticHelper.tick(rowView)
+                            app.settings.lastUpdateCheckMs = System.currentTimeMillis()
+                            tvVersionSub.text = "当前已是最新版本 (v$installedVer)"
+                            Toast.makeText(this@SettingsActivity, "当前已是最新版本 (v$installedVer)", Toast.LENGTH_SHORT).show()
+                        }
+                        is UpdateCheckResult.Error -> {
+                            HapticHelper.reject(rowView)
+                            tvVersionSub.text = "当前版本 v$installedVer · 点击重试检查更新"
+                            Toast.makeText(this@SettingsActivity, res.message, Toast.LENGTH_SHORT).show()
+                        }
                     }
-                    is UpdateCheckResult.UpToDate -> {
-                        HapticHelper.tick(rowView)
-                        app.settings.lastUpdateCheckMs = System.currentTimeMillis()
-                        tvVersionSub.text = "当前已是最新版本 (v$installedVer)"
-                        Toast.makeText(this@SettingsActivity, "当前已是最新版本 (v$installedVer)", Toast.LENGTH_SHORT).show()
-                    }
-                    is UpdateCheckResult.Error -> {
-                        HapticHelper.reject(rowView)
-                        tvVersionSub.text = "当前版本 v$installedVer · 点击重试检查更新"
-                        Toast.makeText(this@SettingsActivity, res.message, Toast.LENGTH_SHORT).show()
-                    }
+                } finally {
+                    isCheckingUpdate = false
                 }
             }
         }

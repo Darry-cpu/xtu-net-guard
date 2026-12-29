@@ -142,9 +142,11 @@ object ReleaseUpdateParser {
         }
 
         val canonical = release.downloadUrl.trim()
+        val hasValidSha = normalizeSha256(release.sha256).isNotEmpty()
         val isGithubAsset = canonical.startsWith("https://github.com/") ||
             canonical.startsWith("https://objects.githubusercontent.com/")
-        if (isGithubAsset) {
+        // Security guardrail: only route downloads through third-party mirrors when SHA-256 is present!
+        if (isGithubAsset && hasValidSha) {
             val mergedPrefixes = LinkedHashSet<String>()
             for (p in release.mirrorPrefixes) normalizeMirrorPrefix(p)?.let { mergedPrefixes.add(it) }
             for (p in DEFAULT_MIRROR_PREFIXES) normalizeMirrorPrefix(p)?.let { mergedPrefixes.add(it) }
@@ -172,23 +174,24 @@ object ReleaseUpdateParser {
         if (!trimmed.startsWith("{")) return null
         return try {
             val root = JSONObject(trimmed)
-            val tag = root.optString("tagName", "").trim()
+            val tag = root.optCleanString("tagName")
             if (tag.isBlank()) return null
 
             val platformObj = root.optJSONObject(platformKey) ?: return null
-            val downloadUrl = platformObj.optString("url", "").trim()
+            val downloadUrl = platformObj.optCleanString("url")
             if (!downloadUrl.startsWith(REPO_DOWNLOAD_PREFIX)) return null
 
-            val rawHtmlUrl = root.optString("htmlUrl", "").trim()
+            val rawHtmlUrl = root.optCleanString("htmlUrl")
             val htmlUrl = if (rawHtmlUrl.startsWith(REPO_HTML_PREFIX)) rawHtmlUrl else RELEASES_PAGE_URL
 
-            val sha256 = normalizeSha256(platformObj.optString("sha256", ""))
+            val sha256 = normalizeSha256(platformObj.optCleanString("sha256"))
             val sizeBytes = platformObj.optLong("sizeBytes", -1L).takeIf { it > 0L } ?: -1L
 
             val mirrors = ArrayList<String>()
             val mirrorArr = root.optJSONArray("mirrorPrefixes")
             if (mirrorArr != null) {
                 for (i in 0 until mirrorArr.length()) {
+                    if (mirrorArr.isNull(i)) continue
                     normalizeMirrorPrefix(mirrorArr.optString(i, ""))?.let { mirrors.add(it) }
                 }
             }
@@ -199,6 +202,7 @@ object ReleaseUpdateParser {
                 val domArr = platformObj.optJSONArray("domesticUrls")
                 if (domArr != null) {
                     for (i in 0 until domArr.length()) {
+                        if (domArr.isNull(i)) continue
                         val u = domArr.optString(i, "").trim()
                         if (u.startsWith("https://") && !u.any { it.isWhitespace() } && extractHost(u) != null) {
                             domesticUrls.add(u)
@@ -210,11 +214,11 @@ object ReleaseUpdateParser {
             AppReleaseInfo(
                 tagName = tag,
                 versionName = normalizeVersion(tag),
-                title = root.optString("title", "").trim().ifBlank { "XTU Net Guard $tag" },
-                notes = root.optString("notes", "").trim(),
+                title = root.optCleanString("title").ifBlank { "XTU Net Guard $tag" },
+                notes = root.optCleanString("notes"),
                 htmlUrl = htmlUrl,
                 downloadUrl = downloadUrl,
-                publishedAt = root.optString("publishedAt", "").trim(),
+                publishedAt = root.optCleanString("publishedAt"),
                 sha256 = sha256,
                 sizeBytes = sizeBytes,
                 domesticUrls = domesticUrls,
@@ -231,10 +235,10 @@ object ReleaseUpdateParser {
         return try {
             val root = JSONObject(trimmed)
             if (root.optBoolean("draft", false)) return null
-            val tag = root.optString("tag_name", "").trim()
+            val tag = root.optCleanString("tag_name")
             if (tag.isBlank()) return null
 
-            val htmlUrl = root.optString("html_url", "").trim().ifBlank { RELEASES_PAGE_URL }
+            val htmlUrl = root.optCleanString("html_url").ifBlank { RELEASES_PAGE_URL }
             var downloadUrl = htmlUrl
             var sha256 = ""
             var sizeBytes = -1L
@@ -242,11 +246,11 @@ object ReleaseUpdateParser {
             if (assets != null) {
                 for (i in 0 until assets.length()) {
                     val asset = assets.optJSONObject(i) ?: continue
-                    val name = asset.optString("name", "")
-                    val url = asset.optString("browser_download_url", "").trim()
+                    val name = asset.optCleanString("name")
+                    val url = asset.optCleanString("browser_download_url")
                     if (name.endsWith(preferredAssetSuffix, ignoreCase = true) && url.startsWith("https://")) {
                         downloadUrl = url
-                        sha256 = normalizeSha256(asset.optString("digest", ""))
+                        sha256 = normalizeSha256(asset.optCleanString("digest"))
                         val sz = asset.optLong("size", -1L)
                         if (sz > 0L) sizeBytes = sz
                         break
@@ -257,16 +261,23 @@ object ReleaseUpdateParser {
             AppReleaseInfo(
                 tagName = tag,
                 versionName = normalizeVersion(tag),
-                title = root.optString("name", "").trim().ifBlank { "XTU Net Guard $tag" },
-                notes = root.optString("body", "").trim(),
+                title = root.optCleanString("name").ifBlank { "XTU Net Guard $tag" },
+                notes = root.optCleanString("body"),
                 htmlUrl = htmlUrl,
                 downloadUrl = downloadUrl,
-                publishedAt = root.optString("published_at", "").trim(),
+                publishedAt = root.optCleanString("published_at"),
                 sha256 = sha256,
                 sizeBytes = sizeBytes,
             )
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** Android's org.json.JSONObject.optString returns literal "null" for JSON null values! */
+    private fun JSONObject.optCleanString(key: String): String {
+        if (!has(key) || isNull(key)) return ""
+        val v = optString(key, "")
+        return if (v.equals("null", ignoreCase = true)) "" else v.trim()
     }
 }

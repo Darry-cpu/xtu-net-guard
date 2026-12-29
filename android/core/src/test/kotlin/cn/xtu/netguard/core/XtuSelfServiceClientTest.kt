@@ -331,14 +331,47 @@ class XtuSelfServiceClientTest {
         val evilManifest = manifest.replace("https://github.com/Darry-cpu/xtu-net-guard/releases/download/", "https://evil.example.com/")
         assertEquals(null, cn.xtu.netguard.core.update.ReleaseUpdateParser.parseUpdateManifest(evilManifest, "android"))
 
-        // Security guardrail: ignore domesticUrls when sha256 is missing
+        // Security guardrail: ignore domesticUrls AND third-party mirrors when sha256 is missing
         val noShaManifest = manifest.replace(validSha, "")
         val noShaInfo = cn.xtu.netguard.core.update.ReleaseUpdateParser.parseUpdateManifest(noShaManifest, "android")!!
         assertTrue(noShaInfo.domesticUrls.isEmpty())
+        val noShaCandidates = cn.xtu.netguard.core.update.ReleaseUpdateParser.buildDownloadCandidates(noShaInfo)
+        assertEquals(1, noShaCandidates.size)
+        assertEquals(noShaInfo.downloadUrl, noShaCandidates.first().url)
 
         // Manifest candidates include mirrors + raw GitHub fallback
         val manifestCandidates = cn.xtu.netguard.core.update.ReleaseUpdateParser.buildManifestCandidates()
         assertTrue(manifestCandidates.size >= 2)
         assertEquals(cn.xtu.netguard.core.update.ReleaseUpdateParser.RAW_MANIFEST_URL, manifestCandidates.last().url)
+    }
+
+    @Test
+    fun `handover engine never mixes onlineDurationSec with epoch timestamps when duration is partially missing`() {
+        val engine = cn.xtu.netguard.core.handover.HandoverEngine()
+        val olderNoDuration = OnlineDevice(
+            mac = "112233445566",
+            ip = "172.25.224.10",
+            loginTimeEpochSec = 1_700_000_000L,
+            onlineDurationSec = -1L,
+        )
+        val newerWithDuration = OnlineDevice(
+            mac = "998877665544",
+            ip = "172.25.224.20",
+            loginTimeEpochSec = 1_700_007_200L,
+            onlineDurationSec = 7_200L,
+        )
+        val decision = engine.decide(
+            trigger = cn.xtu.netguard.core.model.HandoverTrigger.USER_MANUAL,
+            mode = cn.xtu.netguard.core.model.HandoverMode.PERSONAL_SEAMLESS,
+            nowEpochSec = 1_700_010_000L,
+            selfIp = "172.25.227.85",
+            selfMac = "aabbccddeeff",
+            protectedMacs = emptySet(),
+            preemptibleRules = emptyList(),
+            onlineDevices = listOf(olderNoDuration, newerWithDuration),
+            currentState = cn.xtu.netguard.core.model.HandoverState(),
+            protectLongestOnlineFallback = true,
+        )
+        assertEquals("112233445566", decision.targetDevice?.mac)
     }
 }

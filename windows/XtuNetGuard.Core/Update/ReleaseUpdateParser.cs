@@ -156,9 +156,11 @@ public static class ReleaseUpdateParser
         }
 
         var canonical = (release.DownloadUrl ?? "").Trim();
+        var hasValidSha = !string.IsNullOrEmpty(NormalizeSha256(release.Sha256));
         var isGithubAsset = canonical.StartsWith("https://github.com/", StringComparison.Ordinal) ||
                             canonical.StartsWith("https://objects.githubusercontent.com/", StringComparison.Ordinal);
-        if (isGithubAsset)
+        // Security guardrail: only route downloads through third-party proxy mirrors when SHA-256 is present!
+        if (isGithubAsset && hasValidSha)
         {
             var mergedPrefixes = new HashSet<string>(StringComparer.Ordinal);
             var orderedPrefixes = new List<string>();
@@ -199,19 +201,19 @@ public static class ReleaseUpdateParser
         {
             using var doc = JsonDocument.Parse(trimmed);
             var root = doc.RootElement;
-            var tag = root.TryGetProperty("tagName", out var tp) ? (tp.GetString() ?? "").Trim() : "";
+            var tag = GetSafeString(root, "tagName");
             if (string.IsNullOrEmpty(tag)) return null;
 
             if (!root.TryGetProperty(platformKey, out var plat) || plat.ValueKind != JsonValueKind.Object)
                 return null;
 
-            var downloadUrl = plat.TryGetProperty("url", out var up) ? (up.GetString() ?? "").Trim() : "";
+            var downloadUrl = GetSafeString(plat, "url");
             if (!downloadUrl.StartsWith(RepoDownloadPrefix, StringComparison.Ordinal)) return null;
 
-            var rawHtml = root.TryGetProperty("htmlUrl", out var hu) ? (hu.GetString() ?? "").Trim() : "";
+            var rawHtml = GetSafeString(root, "htmlUrl");
             var htmlUrl = rawHtml.StartsWith(RepoHtmlPrefix, StringComparison.Ordinal) ? rawHtml : ReleasesPageUrl;
 
-            var sha256 = plat.TryGetProperty("sha256", out var sp) ? NormalizeSha256(sp.GetString()) : "";
+            var sha256 = NormalizeSha256(GetSafeString(plat, "sha256"));
             var sizeBytes = plat.TryGetProperty("sizeBytes", out var sz) && sz.TryGetInt64(out var parsedSz) && parsedSz > 0
                 ? parsedSz
                 : -1L;
@@ -221,6 +223,7 @@ public static class ReleaseUpdateParser
             {
                 foreach (var item in mp.EnumerateArray())
                 {
+                    if (item.ValueKind != JsonValueKind.String) continue;
                     var norm = NormalizeMirrorPrefix(item.GetString());
                     if (norm is not null) mirrors.Add(norm);
                 }
@@ -233,17 +236,17 @@ public static class ReleaseUpdateParser
             {
                 foreach (var item in du.EnumerateArray())
                 {
+                    if (item.ValueKind != JsonValueKind.String) continue;
                     var u = (item.GetString() ?? "").Trim();
                     if (u.StartsWith("https://", StringComparison.Ordinal) && !u.Any(char.IsWhiteSpace) && ExtractHost(u) is not null)
                         domesticUrls.Add(u);
                 }
             }
 
-            var title = root.TryGetProperty("title", out var nm) && !string.IsNullOrWhiteSpace(nm.GetString())
-                ? nm.GetString()!.Trim()
-                : $"XTU Net Guard {tag}";
-            var notes = root.TryGetProperty("notes", out var bd) ? (bd.GetString() ?? "").Trim() : "";
-            var pub = root.TryGetProperty("publishedAt", out var pb) ? (pb.GetString() ?? "").Trim() : "";
+            var rawTitle = GetSafeString(root, "title");
+            var title = !string.IsNullOrWhiteSpace(rawTitle) ? rawTitle : $"XTU Net Guard {tag}";
+            var notes = GetSafeString(root, "notes");
+            var pub = GetSafeString(root, "publishedAt");
 
             return new AppReleaseInfo(
                 tag,
@@ -302,11 +305,10 @@ public static class ReleaseUpdateParser
                 }
             }
 
-            var title = root.TryGetProperty("name", out var nm) && !string.IsNullOrWhiteSpace(nm.GetString())
-                ? nm.GetString()!.Trim()
-                : $"XTU Net Guard {tag}";
-            var notes = root.TryGetProperty("body", out var bd) ? (bd.GetString() ?? "").Trim() : "";
-            var pub = root.TryGetProperty("published_at", out var pb) ? (pb.GetString() ?? "").Trim() : "";
+            var rawTitle = GetSafeString(root, "name");
+            var title = !string.IsNullOrWhiteSpace(rawTitle) ? rawTitle : $"XTU Net Guard {tag}";
+            var notes = GetSafeString(root, "body");
+            var pub = GetSafeString(root, "published_at");
 
             return new AppReleaseInfo(tag, NormalizeVersion(tag), title, notes, htmlUrl, downloadUrl, pub, sha256, sizeBytes);
         }
@@ -314,5 +316,12 @@ public static class ReleaseUpdateParser
         {
             return null;
         }
+    }
+
+    private static string GetSafeString(JsonElement obj, string prop)
+    {
+        if (!obj.TryGetProperty(prop, out var el) || el.ValueKind != JsonValueKind.String)
+            return "";
+        return (el.GetString() ?? "").Trim();
     }
 }

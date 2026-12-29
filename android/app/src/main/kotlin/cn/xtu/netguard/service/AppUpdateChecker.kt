@@ -47,6 +47,7 @@ enum class ApkInstallOutcome {
  */
 object AppUpdateChecker {
     private const val SESSION_CHECK_THROTTLE_MS = 60_000L // Prevent redundant checks on screen rotation
+    private val cleanupScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     @Volatile
     private var lastAutoCheckInProcessMs: Long = 0L
@@ -288,7 +289,8 @@ object AppUpdateChecker {
                     }
                 }
 
-                if (downloaded < 100_000L || (winner.totalBytes > 0L && downloaded != winner.totalBytes)) {
+                val expectedLen = if (winner.totalBytes > 0L) winner.totalBytes else release.sizeBytes
+                if (downloaded < 100_000L || (expectedLen > 0L && downloaded != expectedLen)) {
                     throw IllegalStateException("安装包下载不完整 (${formatSize(downloaded)})")
                 }
 
@@ -367,7 +369,8 @@ object AppUpdateChecker {
                         userAgent = userAgent,
                         accept = "application/octet-stream, */*",
                         connectTimeoutMs = 7_500,
-                        readTimeoutMs = 15_000,
+                        readTimeoutMs = 20_000,
+                        disableCompression = true,
                         activeConns = activeConns,
                         cancelledCheck = { claimed.get() },
                     )
@@ -378,14 +381,14 @@ object AppUpdateChecker {
 
                     val code = conn.responseCode
                     if (code !in 200..299) {
-                        failedUrls.add(candidate.url)
+                        if (!claimed.get()) failedUrls.add(candidate.url)
                         return@launch
                     }
 
                     val contentLen = conn.contentLengthLong
                     if (contentLen in 1L..99_999L) {
                         // Too small to be an APK (e.g. HTML error or redirect splash page)
-                        failedUrls.add(candidate.url)
+                        if (!claimed.get()) failedUrls.add(candidate.url)
                         return@launch
                     }
 
@@ -400,11 +403,13 @@ object AppUpdateChecker {
                     }
                     // Reject fake HTTP 200 HTML pages (APK must start with PK\x03\x04)
                     if (firstRead < 4 || firstChunk[0] != 0x50.toByte() || firstChunk[1] != 0x4B.toByte()) {
-                        failedUrls.add(candidate.url)
+                        if (!claimed.get()) failedUrls.add(candidate.url)
                         return@launch
                     }
 
                     if (claimed.compareAndSet(false, true)) {
+                        // Remove winner BEFORE completing deferred so parent's finally can NEVER disconnect the winner!
+                        activeConns.remove(conn)
                         val candidateWinner = RaceStreamWinner(
                             candidate = candidate,
                             conn = conn,
@@ -415,9 +420,6 @@ object AppUpdateChecker {
                         )
                         if (winnerDeferred.complete(candidateWinner)) {
                             wonByMe = true
-                            activeConns.remove(conn)
-                            // Raise read timeout slightly for steady streaming
-                            runCatching { conn.readTimeout = 20_000 }
                             disconnectAllAsync(activeConns)
                         }
                     }
@@ -440,6 +442,17 @@ object AppUpdateChecker {
 
         return try {
             winnerDeferred.await()
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            // If parent cancelled at the exact instant a winner completed, close the orphaned winner cleanly
+            if (winnerDeferred.isCompleted) {
+                runCatching {
+                    winnerDeferred.getCompleted()?.let { orphan ->
+                        runCatching { orphan.stream.close() }
+                        runCatching { orphan.conn.disconnect() }
+                    }
+                }
+            }
+            throw ce
         } finally {
             claimed.set(true)
             raceScope.cancel()
@@ -453,13 +466,15 @@ object AppUpdateChecker {
         accept: String,
         connectTimeoutMs: Int,
         readTimeoutMs: Int,
+        disableCompression: Boolean = false,
         activeConns: MutableSet<HttpURLConnection>?,
         cancelledCheck: () -> Boolean,
     ): HttpURLConnection? {
         var currentUrl = startUrl
+        val visited = HashSet<String>()
         var redirects = 0
         while (redirects < 8) {
-            if (cancelledCheck()) return null
+            if (cancelledCheck() || !visited.add(currentUrl)) return null
             val nextConn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 instanceFollowRedirects = false
@@ -467,6 +482,9 @@ object AppUpdateChecker {
                 readTimeout = readTimeoutMs
                 setRequestProperty("User-Agent", userAgent)
                 setRequestProperty("Accept", accept)
+                if (disableCompression) {
+                    setRequestProperty("Accept-Encoding", "identity")
+                }
                 setRequestProperty("Connection", "close")
             }
             activeConns?.add(nextConn)
@@ -483,7 +501,8 @@ object AppUpdateChecker {
                 runCatching { nextConn.disconnect() }
                 if (loc.isBlank()) return null
                 val resolved = URL(URL(currentUrl), loc).toString()
-                if (!resolved.startsWith("https://", ignoreCase = true) && !resolved.startsWith("http://", ignoreCase = true)) {
+                // Enforce HTTPS-only redirects (no cleartext downgrade)
+                if (!resolved.startsWith("https://", ignoreCase = true)) {
                     return null
                 }
                 currentUrl = resolved
@@ -499,7 +518,7 @@ object AppUpdateChecker {
         if (conns.isEmpty()) return
         val snapshot = conns.toList()
         conns.clear()
-        CoroutineScope(Dispatchers.IO).launch {
+        cleanupScope.launch {
             for (c in snapshot) {
                 runCatching { c.disconnect() }
             }

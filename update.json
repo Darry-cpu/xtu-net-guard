@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "tagName": "v1.0.7",
-  "title": "XTU Net Guard v1.0.7 · Android 全界面分级触感反馈",
-  "publishedAt": "2026-12-29T13:01:00Z",
-  "htmlUrl": "https://github.com/Darry-cpu/xtu-net-guard/releases/tag/v1.0.7",
-  "notes": "本次更新亮点\n- Android 端全界面分级点击触感反馈：为底部悬浮栏、左右翻页、一键连网、卡片按钮、设置项开关、新手引导与磨砂弹窗接入线性马达分级振感（按微阻尼 / 中轻点按 / 开关两段咔哒 / 主操作确认 / 完成双振 / 警示提醒精细区分）。\n- 设置页新增「点击触感反馈」独立开关（位于「日常体验」，默认开启），零额外权限并自动遵循系统触感设置。\n- Windows 端版本同步对齐至 v1.0.7，与多节点加速更新与 SHA-256 校验体系保持一致。",
+  "tagName": "v1.0.8",
+  "title": "XTU Net Guard v1.0.8 · 精准月流量监测与全端深度审计修复",
+  "publishedAt": "2026-12-29T13:52:00Z",
+  "htmlUrl": "https://github.com/Darry-cpu/xtu-net-guard/releases/tag/v1.0.8",
+  "notes": "本次更新亮点\n- 系统级精准本月校园网流量监测（双端升级）：\n  - Windows 端：新增零依赖原生 SRUM 读取器，按校园网无线（XTU-STUDENT / XTU-FREE）与有线网卡精准统计当月流量，自动排除手机热点与外部网络，并修复网卡探测切换导致的虚增问题。\n  - Android 端：支持可选「使用情况访问权限」（零定位权限）直读系统底层本月 Wi-Fi 统计，关 App / 重启不断档，同时优化零权限本地兜底计数稳定性。\n- 双端深度代码审计与 40+ 项稳定性及安全修复：\n  - 更新器加固：强制仅在具备合法 SHA-256 摘要时才启用加速镜像节点；修复竞速断流、重定向校验、释放后使用及覆盖替换异常。\n  - 多设备与防锁号：全链路串行化自助服务会话并发，加固安全确认模式预检兜底，新增 Windows 端硬熔断锁存防重试锁号，修复保护名单清理与同步口令导入。\n  - 稳定性与体验：优化 Android 主线程解耦（Keystore 缓存、无锁流量快照、弹窗生命周期防泄漏、横竖屏状态保留）与 Windows 托盘后台资源控制。",
   "mirrorPrefixes": [
     "https://v6.gh-proxy.org/",
     "https://hk.gh-proxy.com/",
@@ -13,17 +13,17 @@
     "https://ghproxy.net/"
   ],
   "android": {
-    "fileName": "XTU-Net-Guard-v1.0.7-Android.apk",
-    "url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.0.7/XTU-Net-Guard-v1.0.7-Android.apk",
-    "sha256": "63aac7013fe00e2e938bf36a14e38be8f076d3fe12098ec78ab6ed9e137ee569",
-    "sizeBytes": 1872553,
+    "fileName": "XTU-Net-Guard-v1.0.8-Android.apk",
+    "url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.0.8/XTU-Net-Guard-v1.0.8-Android.apk",
+    "sha256": "b06c8497e1604ef5db9ce88765f7049abcca7bb202e1ef15d18edf0aebe6298c",
+    "sizeBytes": 1880745,
     "domesticUrls": []
   },
   "windows": {
-    "fileName": "XTU-Net-Guard-v1.0.7-Windows-x64.zip",
-    "url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.0.7/XTU-Net-Guard-v1.0.7-Windows-x64.zip",
-    "sha256": "e4f6d3caaab8c0b3ffa8ac5be99c8a50536a723e01da13ac695cb663dfa4f67e",
-    "sizeBytes": 479417,
+    "fileName": "XTU-Net-Guard-v1.0.8-Windows-x64.zip",
+    "url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.0.8/XTU-Net-Guard-v1.0.8-Windows-x64.zip",
+    "sha256": "987d614b8e64fed1fcb0b23ef578ef94e7266aa5f96595e426d709d771f34a4a",
+    "sizeBytes": 491773,
     "domesticUrls": []
   }
 }

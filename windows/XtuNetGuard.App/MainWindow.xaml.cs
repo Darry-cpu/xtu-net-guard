@@ -22,7 +22,11 @@ public partial class MainWindow : Window
     private readonly App _app;
     private readonly DispatcherTimer _uiTimer;
     private Forms.NotifyIcon? _trayIcon;
+    private System.Drawing.Icon? _customTrayIcon;
+    private Forms.ContextMenuStrip? _trayMenu;
     private CancellationTokenSource? _kickCountdownCts;
+    private volatile bool _kickCountdownActive;
+    private int _trafficRefreshInFlight;
     private AppReleaseInfo? _pendingModalUpdate;
     private int _currentTab = 0;
     private bool _exiting;
@@ -44,8 +48,15 @@ public partial class MainWindow : Window
         HookCoordinatorEvents();
 
         _uiTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        _uiTimer.Tick += (_, _) => RefreshLiveTraffic();
-        _uiTimer.Start();
+        _uiTimer.Tick += (_, _) => { if (IsVisible && !_exiting) _ = RefreshLiveTrafficAsync(); };
+        if (!startMinimized) _uiTimer.Start();
+
+        IsVisibleChanged += (_, _) =>
+        {
+            if (_exiting) return;
+            if (IsVisible) { _uiTimer.Start(); _ = RefreshLiveTrafficAsync(); }
+            else { _uiTimer.Stop(); }
+        };
 
         if (startMinimized)
         {
@@ -61,7 +72,7 @@ public partial class MainWindow : Window
         {
             RefreshDashboardMeta();
             RenderModeCards();
-            RefreshLiveTraffic();
+            _ = RefreshLiveTrafficAsync();
             await _app.Coordinator.ProbeOnlyAsync();
 
             if (!_app.Settings.Current.OnboardingCompleted && !startMinimized)
@@ -123,27 +134,35 @@ public partial class MainWindow : Window
     private void SetupSystemTray()
     {
         var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
-        var icon = File.Exists(icoPath) ? new System.Drawing.Icon(icoPath) : System.Drawing.SystemIcons.Shield;
+        _customTrayIcon = File.Exists(icoPath) ? new System.Drawing.Icon(icoPath) : null;
+        var icon = _customTrayIcon ?? System.Drawing.SystemIcons.Shield;
 
-        var menu = new Forms.ContextMenuStrip();
-        menu.Items.Add("打开主界面", null, (_, _) => Dispatcher.Invoke(RestoreFromTray));
-        menu.Items.Add("一键连网 / 重测", null, (_, _) => Dispatcher.Invoke(() => _ = RunManualConnectAsync()));
-        menu.Items.Add("查看在线设备", null, (_, _) => Dispatcher.Invoke(() => { RestoreFromTray(); SwitchTab(1); }));
-        menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("退出 XTU Net Guard", null, (_, _) => Dispatcher.Invoke(ExitApplication));
+        _trayMenu = new Forms.ContextMenuStrip();
+        _trayMenu.Items.Add("打开主界面", null, (_, _) => SafeUiInvoke(RestoreFromTray));
+        _trayMenu.Items.Add("一键连网 / 重测", null, (_, _) => SafeUiInvoke(() => _ = RunManualConnectAsync()));
+        _trayMenu.Items.Add("查看在线设备", null, (_, _) => SafeUiInvoke(() => { RestoreFromTray(); SwitchTab(1); }));
+        _trayMenu.Items.Add(new Forms.ToolStripSeparator());
+        _trayMenu.Items.Add("退出 XTU Net Guard", null, (_, _) => SafeUiInvoke(ExitApplication));
 
         _trayIcon = new Forms.NotifyIcon
         {
             Icon = icon,
             Text = "XTU Net Guard · 湘大校园网",
-            ContextMenuStrip = menu,
+            ContextMenuStrip = _trayMenu,
             Visible = true
         };
-        _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(RestoreFromTray);
+        _trayIcon.DoubleClick += (_, _) => SafeUiInvoke(RestoreFromTray);
+    }
+
+    private void SafeUiInvoke(Action action)
+    {
+        if (_exiting || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        try { Dispatcher.BeginInvoke(action); } catch { }
     }
 
     private void RestoreFromTray()
     {
+        if (_exiting) return;
         Show();
         WindowState = WindowState.Normal;
         Activate();
@@ -155,19 +174,31 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ExitApplication()
+    public void ExitApplication()
     {
+        if (_exiting) return;
         _exiting = true;
+        CleanupBeforeShutdown();
+        try { Close(); } catch { }
+        System.Windows.Application.Current.Shutdown();
+    }
+
+    private void CleanupBeforeShutdown()
+    {
         _uiTimer.Stop();
-        _kickCountdownCts?.Cancel();
+        try { _kickCountdownCts?.Cancel(); } catch { }
+        try { _kickCountdownCts?.Dispose(); } catch { }
+        _kickCountdownCts = null;
         if (_trayIcon is not null)
         {
             _trayIcon.Visible = false;
             _trayIcon.Dispose();
             _trayIcon = null;
         }
-        Close();
-        System.Windows.Application.Current.Shutdown();
+        _trayMenu?.Dispose();
+        _trayMenu = null;
+        _customTrayIcon?.Dispose();
+        _customTrayIcon = null;
     }
 
     protected override void OnClosing(CancelEventArgs e)
@@ -179,18 +210,24 @@ public partial class MainWindow : Window
             _trayIcon?.ShowBalloonTip(2000, "XTU Net Guard 已最小化到托盘", "正在后台守护校园网心跳与本月流量统计", Forms.ToolTipIcon.Info);
             return;
         }
+        if (!_exiting)
+        {
+            _exiting = true;
+            CleanupBeforeShutdown();
+            System.Windows.Application.Current.Shutdown();
+        }
         base.OnClosing(e);
     }
 
     private void HookCoordinatorEvents()
     {
-        _app.Coordinator.SnapshotChanged += snap => Dispatcher.Invoke(() => RenderSnapshot(snap));
-        _app.Coordinator.OnlineDevicesChanged += list => Dispatcher.Invoke(() =>
+        _app.Coordinator.SnapshotChanged += snap => SafeUiInvoke(() => RenderSnapshot(snap));
+        _app.Coordinator.OnlineDevicesChanged += list => SafeUiInvoke(() =>
         {
-            if (_kickCountdownCts is null || _kickCountdownCts.IsCancellationRequested)
+            if (!_kickCountdownActive)
                 RenderOnlineDevices(list);
         });
-        _app.Coordinator.AlertRaised += (title, msg) => Dispatcher.Invoke(() =>
+        _app.Coordinator.AlertRaised += (title, msg) => SafeUiInvoke(() =>
         {
             _trayIcon?.ShowBalloonTip(3500, title, msg, Forms.ToolTipIcon.Warning);
         });
@@ -292,20 +329,31 @@ public partial class MainWindow : Window
         TxtBentoPcGuard.Text = s.AutoProtectThisPc && s.HeartbeatEnabled ? "自动保护 + 240s 心跳" : "按自定义策略守护";
     }
 
-    private void RefreshLiveTraffic()
+    private async Task RefreshLiveTrafficAsync()
     {
-        var isOnline = _app.Coordinator.CurrentSnapshot.UiState == GuardUiState.ONLINE;
-        // Skip COM NetworkListManager lookup on 2s UI tick; only NIC byte counters are needed here!
-        var nic = DirectHttpTransport.DetectActivePhysicalNic(includeProfileMetadata: false);
-        var snap = _app.MonthlyTraffic.SampleAndAccumulate(isOnline, nic);
+        if (_exiting || Interlocked.CompareExchange(ref _trafficRefreshInFlight, 1, 0) != 0) return;
+        try
+        {
+            var state = _app.Coordinator.CurrentSnapshot.UiState;
+            var isOnline = state == GuardUiState.ONLINE;
+            var snap = await Task.Run(() => _app.MonthlyTraffic.SampleForState(state));
+            if (_exiting) return;
 
-        TxtTrafficMonth.Text = MonthlyTrafficStore.FormatMonthLabel(snap.MonthKey);
-        TxtLiveSpeed.Text = isOnline
-            ? $"↓ {MonthlyTrafficStore.FormatSpeed(snap.RxBytesPerSec)}  ↑ {MonthlyTrafficStore.FormatSpeed(snap.TxBytesPerSec)}"
-            : "待连校园网";
-        TxtTrafficMain.Text = MonthlyTrafficStore.FormatBytes(snap.MonthTotalBytes);
-        var tail = isOnline ? "计费持续记录中" : "断网重连自动续计";
-        TxtTrafficSub.Text = $"下载 {MonthlyTrafficStore.FormatBytes(snap.MonthRxBytes)} · 上传 {MonthlyTrafficStore.FormatBytes(snap.MonthTxBytes)} · {tail}";
+            TxtTrafficMonth.Text = MonthlyTrafficStore.FormatMonthLabel(snap.MonthKey);
+            TxtLiveSpeed.Text = isOnline
+                ? $"↓ {MonthlyTrafficStore.FormatSpeed(snap.RxBytesPerSec)}  ↑ {MonthlyTrafficStore.FormatSpeed(snap.TxBytesPerSec)}"
+                : "待连校园网";
+            TxtTrafficMain.Text = MonthlyTrafficStore.FormatBytes(snap.MonthTotalBytes);
+            var tail = !string.IsNullOrWhiteSpace(snap.SourceLabel)
+                ? snap.SourceLabel
+                : (isOnline ? "本机网卡实时统计" : "断网重连自动续计");
+            TxtTrafficSub.Text = $"下载 {MonthlyTrafficStore.FormatBytes(snap.MonthRxBytes)} · 上传 {MonthlyTrafficStore.FormatBytes(snap.MonthTxBytes)} · {tail}";
+        }
+        catch { }
+        finally
+        {
+            Volatile.Write(ref _trafficRefreshInFlight, 0);
+        }
     }
 
     private async Task RunManualConnectAsync(string captchaCode = "", CasCaptchaChallenge? pending = null)
@@ -490,8 +538,15 @@ public partial class MainWindow : Window
                 {
                     TxtOnlineSummary.Text = $"正在提交下线指令（{dev.CleanDisplayName}）...";
                     var k = await _app.Coordinator.KickDeviceAsync(dev);
-                    if (k.IsSuccess && k.Data is not null) RenderOnlineDevices(k.Data);
-                    StartKickGatewayCountdown(dev.CleanDisplayName, dev.SessionKey);
+                    if (k.IsSuccess)
+                    {
+                        if (k.Data is not null) RenderOnlineDevices(k.Data);
+                        StartKickGatewayCountdown(dev.CleanDisplayName, dev.SessionKey);
+                    }
+                    else
+                    {
+                        TxtOnlineSummary.Text = string.IsNullOrWhiteSpace(k.Message) ? "下线提交失败，请重试" : k.Message;
+                    }
                 }
             };
 
@@ -506,33 +561,45 @@ public partial class MainWindow : Window
 
     private void StartKickGatewayCountdown(string name, string kickedUuid)
     {
-        _kickCountdownCts?.Cancel();
-        _kickCountdownCts = new CancellationTokenSource();
-        var ct = _kickCountdownCts.Token;
+        try { _kickCountdownCts?.Cancel(); } catch { }
+        try { _kickCountdownCts?.Dispose(); } catch { }
+        var localCts = new CancellationTokenSource();
+        _kickCountdownCts = localCts;
+        _kickCountdownActive = true;
+        var ct = localCts.Token;
         _ = Task.Run(async () =>
         {
-            for (int rem = 30; rem >= 1; rem--)
+            try
             {
-                if (ct.IsCancellationRequested) return;
-                Dispatcher.Invoke(() => TxtOnlineSummary.Text = $"已下线 {name} · 校园网网关生效倒计时 {rem}s");
-                if (rem is 22 or 12 or 1)
+                for (int rem = 30; rem >= 1; rem--)
                 {
-                    var res = await _app.Coordinator.FetchOnlineDevicesAsync();
-                    if (res.IsSuccess && res.Data is not null)
+                    if (ct.IsCancellationRequested || _exiting) return;
+                    SafeUiInvoke(() => TxtOnlineSummary.Text = $"已下线 {name} · 校园网网关生效倒计时 {rem}s");
+                    if (rem is 22 or 12 or 1)
                     {
-                        var still = !string.IsNullOrWhiteSpace(kickedUuid) && res.Data.Any(d => d.SessionKey == kickedUuid);
-                        Dispatcher.Invoke(() => RenderOnlineDevices(res.Data));
-                        if (!still && rem <= 22)
+                        var res = await _app.Coordinator.FetchOnlineDevicesAsync();
+                        if (ct.IsCancellationRequested || _exiting) return;
+                        if (res.IsSuccess && res.Data is not null)
                         {
-                            Dispatcher.Invoke(() => TxtOnlineSummary.Text = $"已下线 {name}（如对方仍短暂有网，属校园网约 30 秒缓存）");
-                            return;
+                            var still = !string.IsNullOrWhiteSpace(kickedUuid) && res.Data.Any(d => d.SessionKey == kickedUuid);
+                            SafeUiInvoke(() => RenderOnlineDevices(res.Data));
+                            if (!still && rem <= 22)
+                            {
+                                SafeUiInvoke(() => TxtOnlineSummary.Text = $"已下线 {name}（如对方仍短暂有网，属校园网约 30 秒缓存）");
+                                return;
+                            }
                         }
                     }
+                    try { await Task.Delay(1000, ct); } catch { return; }
                 }
-                try { await Task.Delay(1000, ct); } catch { return; }
+                SafeUiInvoke(() => { _ = RefreshOnlineDevicesAsync(); });
             }
-            _ = Dispatcher.BeginInvoke(() => { _ = RefreshOnlineDevicesAsync(); });
-        }, ct);
+            finally
+            {
+                if (ReferenceEquals(_kickCountdownCts, localCts))
+                    _kickCountdownActive = false;
+            }
+        }, CancellationToken.None);
     }
 
     private void RenderModeCards()
@@ -609,6 +676,8 @@ public partial class MainWindow : Window
         TxtDock2.Foreground = c2; IconDock2.Fill = c2;
         RenderSnapshot(_app.Coordinator.CurrentSnapshot);
         RenderModeCards();
+        if (_app.Coordinator.OnlineDevices.Count > 0)
+            RenderOnlineDevices(_app.Coordinator.OnlineDevices);
     }
 
     private async void BtnCheckUpdate_Click(object sender, RoutedEventArgs e)
@@ -641,7 +710,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void BtnCreateDesktopShortcut_Click(object sender, RoutedEventArgs e)
+    private async void BtnCreateDesktopShortcut_Click(object sender, RoutedEventArgs e)
     {
         try
         {
@@ -649,15 +718,24 @@ public partial class MainWindow : Window
             var ico = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
             var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
             var lnk = Path.Combine(desktop, "XTU Net Guard.lnk");
-            var ps = $"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{lnk.Replace("'", "''")}');$s.TargetPath='{exe.Replace("'", "''")}';$s.WorkingDirectory='{Path.GetDirectoryName(exe)!.Replace("'", "''")}';$s.IconLocation='{ico.Replace("'", "''")}';$s.Description='湘潭大学校园网守护';$s.Save()";
-            var psi = new System.Diagnostics.ProcessStartInfo("powershell.exe", $"-NoProfile -WindowStyle Hidden -Command \"{ps}\"")
+            var ok = await Task.Run(() =>
             {
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            using var p = System.Diagnostics.Process.Start(psi);
-            p?.WaitForExit(4000);
-            GlassDialogs.ShowConfirm(this, "已创建桌面快捷图标", "已在 Windows 桌面生成「XTU Net Guard」快捷方式，随时双击即可打开。", "好的", "关闭");
+                var ps = $"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{lnk.Replace("'", "''")}');$s.TargetPath='{exe.Replace("'", "''")}';$s.WorkingDirectory='{Path.GetDirectoryName(exe)!.Replace("'", "''")}';$s.IconLocation='{ico.Replace("'", "''")}';$s.Description='湘潭大学校园网守护';$s.Save()";
+                var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(ps));
+                var psi = new System.Diagnostics.ProcessStartInfo("powershell.exe", $"-NoProfile -WindowStyle Hidden -EncodedCommand {encoded}")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                using var p = System.Diagnostics.Process.Start(psi);
+                if (p is null) return false;
+                if (!p.WaitForExit(5000)) return false;
+                return p.ExitCode == 0 && File.Exists(lnk);
+            });
+            if (ok)
+                GlassDialogs.ShowConfirm(this, "已创建桌面快捷图标", "已在 Windows 桌面生成「XTU Net Guard」快捷方式，随时双击即可打开。", "好的", "关闭");
+            else
+                GlassDialogs.ShowConfirm(this, "创建失败", "未能生成桌面快捷方式，请检查安全软件拦截。", "知道了", "关闭");
         }
         catch (Exception ex)
         {
@@ -676,6 +754,7 @@ public partial class MainWindow : Window
         }
         _app.SecureStore.SaveCredentials(u, p);
         _app.SecureStore.ClearSelfCookies();
+        _app.Coordinator.ClearHardFuse();
         _app.Settings.AppendMaskedLog("首次引导完成：已使用 DPAPI 加密保存账号", u, p);
         CardQuickSetup.Visibility = Visibility.Collapsed;
         _ = RunManualConnectAsync();
@@ -692,6 +771,7 @@ public partial class MainWindow : Window
         }
         _app.SecureStore.SaveCredentials(u, p);
         _app.SecureStore.ClearSelfCookies();
+        _app.Coordinator.ClearHardFuse();
         _app.Settings.AppendMaskedLog("已在设置页通过 Windows DPAPI 加密保存账号", u, p);
         GlassDialogs.ShowConfirm(this, "保存成功", "校园网账号密码已通过 Windows DPAPI 本地加密保存。", "好的", "关闭");
         LoadSettingsUi();
@@ -781,6 +861,7 @@ public partial class MainWindow : Window
             {
                 s.HandoverMode = payload.Mode;
                 s.ProtectedMacs = new HashSet<string>(payload.ProtectedMacs, StringComparer.OrdinalIgnoreCase);
+                s.PreemptibleRules = new List<PreemptibleRule>(payload.PreemptibleRules);
             });
             RenderModeCards();
             RefreshDashboardMeta();

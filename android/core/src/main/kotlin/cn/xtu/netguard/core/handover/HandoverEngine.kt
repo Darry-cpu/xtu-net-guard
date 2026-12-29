@@ -175,6 +175,7 @@ class HandoverEngine(
             )
         }
 
+        val allHaveDuration = protectLongestOnlineFallback && candidates.all { it.device.onlineDurationSec >= 0L }
         val chosen = candidates.sortedWith(
             compareBy<Candidate>(
                 // 1) Self-tagged [移动] mobile devices FIRST (guaranteed NOT the main PC!)
@@ -183,15 +184,8 @@ class HandoverEngine(
                 { if (it.tier == DeviceTier.PREEMPTIBLE) 0 else 1 },
                 // 3) Lower priority number first
                 { it.priority },
-                // 4) When protectLongestOnlineFallback is ON and onlineDurationSec is known,
-                //    kick the SHORTER-online device so a long-running dorm PC stays protected!
-                {
-                    if (protectLongestOnlineFallback && it.device.onlineDurationSec >= 0L) {
-                        it.device.onlineDurationSec
-                    } else {
-                        it.device.loginTimeEpochSec
-                    }
-                },
+                // 4) Compare onlineDurationSec ONLY when all candidates have parsed durations (never mix duration & epoch!)
+                { if (allHaveDuration) it.device.onlineDurationSec else it.device.loginTimeEpochSec },
                 // 5) Stable tie-breaker
                 { it.device.mac },
             )

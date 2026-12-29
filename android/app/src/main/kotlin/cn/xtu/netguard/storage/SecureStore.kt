@@ -18,18 +18,30 @@ data class CampusCredentials(
 )
 
 /**
- * Hardware-backed credential storage using AndroidKeyStore (AES/GCM/NoPadding).
- * Avoids deprecated EncryptedSharedPreferences and safely recovers if ROM updates
- * invalidate keystore entries (clears corrupted ciphertext and prompts re-entry).
+ * Thread-safe hardware-backed credential storage using AndroidKeyStore (AES/GCM/NoPadding).
+ * Synchronizes all Keystore access so concurrent UI/background calls can never overwrite keys,
+ * caches [hasSavedCredentials] for non-blocking main-thread checks, and offers one-shot
+ * [consumeCorruptionRecovered] recovery notification.
  */
 class SecureStore(context: Context) {
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val lock = Any()
 
     @Volatile
     var corruptionRecovered: Boolean = false
         private set
 
-    fun saveCredentials(studentId: String, password: String) {
+    @Volatile
+    var hasSavedCredentials: Boolean = !prefs.getString(KEY_CREDS_BLOB, null).isNullOrBlank()
+        private set
+
+    fun consumeCorruptionRecovered(): Boolean = synchronized(lock) {
+        val was = corruptionRecovered
+        corruptionRecovered = false
+        was
+    }
+
+    fun saveCredentials(studentId: String, password: String) = synchronized(lock) {
         val payload = JSONObject().apply {
             put("u", studentId.trim())
             put("p", password)
@@ -37,7 +49,7 @@ class SecureStore(context: Context) {
 
         fun encryptWithCurrentKey(): ByteArray {
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKeyLocked())
             val iv = cipher.iv
             val ciphertext = cipher.doFinal(payload.toByteArray(StandardCharsets.UTF_8))
             val combined = ByteArray(1 + iv.size + ciphertext.size)
@@ -51,18 +63,23 @@ class SecureStore(context: Context) {
         val combined = try {
             encryptWithCurrentKey()
         } catch (_: Exception) {
-            clearCorrupted()
+            clearCorruptedLocked()
             encryptWithCurrentKey()
         }
 
         prefs.edit()
             .putString(KEY_CREDS_BLOB, Base64.encodeToString(combined, Base64.NO_WRAP))
             .apply()
+        hasSavedCredentials = true
         corruptionRecovered = false
     }
 
-    fun loadCredentials(): CampusCredentials? {
-        val blob = prefs.getString(KEY_CREDS_BLOB, null) ?: return null
+    fun loadCredentials(): CampusCredentials? = synchronized(lock) {
+        val blob = prefs.getString(KEY_CREDS_BLOB, null)
+        if (blob.isNullOrBlank()) {
+            hasSavedCredentials = false
+            return null
+        }
         return try {
             val combined = Base64.decode(blob, Base64.NO_WRAP)
             if (combined.size < 14) throw IllegalArgumentException("Truncated ciphertext")
@@ -73,41 +90,45 @@ class SecureStore(context: Context) {
             val ciphertext = combined.copyOfRange(1 + ivLen, combined.size)
 
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKeyLocked(), GCMParameterSpec(128, iv))
             val plain = String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8)
             val json = JSONObject(plain)
             val u = json.optString("u", "")
             val p = json.optString("p", "")
-            if (u.isBlank() || p.isEmpty()) null else CampusCredentials(u, p)
+            val valid = u.isNotBlank() && p.isNotEmpty()
+            hasSavedCredentials = valid
+            if (valid) CampusCredentials(u, p) else null
         } catch (_: Exception) {
-            // Graceful recovery on OEM ROM keystore invalidation: wipe corrupted blob instead of crashing!
-            clearCorrupted()
+            clearCorruptedLocked()
             null
         }
     }
 
-    fun clearCredentials() {
+    fun clearCredentials() = synchronized(lock) {
         prefs.edit().remove(KEY_CREDS_BLOB).remove(KEY_SELF_COOKIES_BLOB).apply()
+        hasSavedCredentials = false
     }
 
     fun saveSelfSessionCookies(cookiesJson: String) {
-        if (cookiesJson.isBlank()) return
-        runCatching {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-            val iv = cipher.iv
-            val ciphertext = cipher.doFinal(cookiesJson.toByteArray(StandardCharsets.UTF_8))
-            val combined = ByteArray(1 + iv.size + ciphertext.size)
-            combined[0] = iv.size.toByte()
-            System.arraycopy(iv, 0, combined, 1, iv.size)
-            System.arraycopy(ciphertext, 0, combined, 1 + iv.size, ciphertext.size)
-            prefs.edit()
-                .putString(KEY_SELF_COOKIES_BLOB, Base64.encodeToString(combined, Base64.NO_WRAP))
-                .apply()
+        synchronized(lock) {
+            if (cookiesJson.isBlank()) return
+            runCatching {
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKeyLocked())
+                val iv = cipher.iv
+                val ciphertext = cipher.doFinal(cookiesJson.toByteArray(StandardCharsets.UTF_8))
+                val combined = ByteArray(1 + iv.size + ciphertext.size)
+                combined[0] = iv.size.toByte()
+                System.arraycopy(iv, 0, combined, 1, iv.size)
+                System.arraycopy(ciphertext, 0, combined, 1 + iv.size, ciphertext.size)
+                prefs.edit()
+                    .putString(KEY_SELF_COOKIES_BLOB, Base64.encodeToString(combined, Base64.NO_WRAP))
+                    .apply()
+            }
         }
     }
 
-    fun loadSelfSessionCookies(): String? {
+    fun loadSelfSessionCookies(): String? = synchronized(lock) {
         val blob = prefs.getString(KEY_SELF_COOKIES_BLOB, null) ?: return null
         return try {
             val combined = Base64.decode(blob, Base64.NO_WRAP)
@@ -117,7 +138,7 @@ class SecureStore(context: Context) {
             val iv = combined.copyOfRange(1, 1 + ivLen)
             val ciphertext = combined.copyOfRange(1 + ivLen, combined.size)
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKeyLocked(), GCMParameterSpec(128, iv))
             String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8)
         } catch (_: Exception) {
             prefs.edit().remove(KEY_SELF_COOKIES_BLOB).apply()
@@ -125,12 +146,13 @@ class SecureStore(context: Context) {
         }
     }
 
-    fun clearSelfSessionCookies() {
+    fun clearSelfSessionCookies() = synchronized(lock) {
         prefs.edit().remove(KEY_SELF_COOKIES_BLOB).apply()
     }
 
-    private fun clearCorrupted() {
+    private fun clearCorruptedLocked() {
         corruptionRecovered = true
+        hasSavedCredentials = false
         prefs.edit().remove(KEY_CREDS_BLOB).remove(KEY_SELF_COOKIES_BLOB).apply()
         try {
             val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
@@ -141,7 +163,7 @@ class SecureStore(context: Context) {
         }
     }
 
-    private fun getOrCreateKey(): SecretKey {
+    private fun getOrCreateKeyLocked(): SecretKey {
         val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
         if (existing != null) return existing

@@ -516,7 +516,7 @@ class XtuSelfServiceClient(
             null
         }
         val code = parsed?.optInt("code", -1) ?: -1
-        val msg = parsed?.optString("message", "").orEmpty()
+        val msg = parsed?.optCleanString("message").orEmpty()
         return if (resp.statusCode == 200 && code == 200) {
             SelfServiceResult.Success(Unit)
         } else {
@@ -600,7 +600,8 @@ class XtuSelfServiceClient(
             val resolved = resolveUrl(postUrl, loc)
             val followed = if (PortalAllowList.isAllowedUrl(resolved)) followRedirectsGet(resolved) else null
             val finalUrl = followed?.finalUrl ?: resolved
-            if (finalUrl.contains("ticket=") || finalUrl.contains("auth-success") || finalUrl.contains("success")) {
+            val followOk = followed == null || followed.response.statusCode in 200..399
+            if (followOk && (resolved.contains("ticket=") || finalUrl.contains("ticket=") || finalUrl.contains("auth-success") || finalUrl.contains("success"))) {
                 return PortalSsoOutcome.Success
             }
         }

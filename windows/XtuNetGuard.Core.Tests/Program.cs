@@ -184,10 +184,31 @@ Check("ReleaseUpdateParser parses update.json manifest, enforces repo URL guardr
     var noSha = manifest.Replace(validSha, "");
     var noShaInfo = XtuNetGuard.Core.Update.ReleaseUpdateParser.ParseUpdateManifest(noSha, "windows")!;
     AssertEq(0, noShaInfo.DomesticUrls!.Count, "Domestic URLs require valid SHA-256");
+    var noShaCandidates = XtuNetGuard.Core.Update.ReleaseUpdateParser.BuildDownloadCandidates(noShaInfo);
+    AssertEq(1, noShaCandidates.Count, "Third-party mirrors require valid SHA-256");
+    AssertEq(noShaInfo.DownloadUrl, noShaCandidates[0].Url, "Fallback must be direct official GitHub URL");
 
     var manifestCandidates = XtuNetGuard.Core.Update.ReleaseUpdateParser.BuildManifestCandidates();
     AssertEq(true, manifestCandidates.Count >= 2);
     AssertEq(XtuNetGuard.Core.Update.ReleaseUpdateParser.RawManifestUrl, manifestCandidates[^1].Url);
+});
+
+Check("HandoverEngine never mixes onlineDurationSec with epoch timestamps when duration is partially missing", () =>
+{
+    var olderNoDuration = new OnlineDevice("112233445566", "172.25.224.10", 1_700_000_000L, OnlineDurationSec: -1L);
+    var newerWithDuration = new OnlineDevice("998877665544", "172.25.224.20", 1_700_007_200L, OnlineDurationSec: 7_200L);
+    var decision = engine.Decide(
+        HandoverTrigger.USER_MANUAL,
+        HandoverMode.PERSONAL_SEAMLESS,
+        1_700_010_000L,
+        "172.25.227.85",
+        "aabbccddeeff",
+        new HashSet<string>(),
+        [],
+        [olderNoDuration, newerWithDuration],
+        new HandoverState(),
+        protectLongestOnlineFallback: true);
+    AssertEq("112233445566", decision.TargetDevice?.Mac, "must compare loginTimeEpochSec consistently");
 });
 
 Console.WriteLine("=== 3. Windows Campus Network Detection Matrix Tests ===");

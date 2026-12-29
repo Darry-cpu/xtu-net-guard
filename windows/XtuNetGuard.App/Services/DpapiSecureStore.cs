@@ -33,7 +33,7 @@ public sealed class DpapiSecureStore
         var cipher = ProtectedData.Protect(Encoding.UTF8.GetBytes(json), Entropy, DataProtectionScope.CurrentUser);
         lock (_lock)
         {
-            File.WriteAllBytes(_credsPath, cipher);
+            WriteAtomic(_credsPath, cipher);
             CorruptionRecovered = false;
         }
     }
@@ -68,7 +68,7 @@ public sealed class DpapiSecureStore
         try
         {
             var cipher = ProtectedData.Protect(Encoding.UTF8.GetBytes(cookiesJson), Entropy, DataProtectionScope.CurrentUser);
-            lock (_lock) { File.WriteAllBytes(_cookiesPath, cipher); }
+            lock (_lock) { WriteAtomic(_cookiesPath, cipher); }
         }
         catch { }
     }
@@ -94,6 +94,13 @@ public sealed class DpapiSecureStore
     public void ClearSelfCookies()
     {
         lock (_lock) { TryDelete(_cookiesPath); }
+    }
+
+    private static void WriteAtomic(string path, byte[] bytes)
+    {
+        var tmp = path + ".tmp";
+        File.WriteAllBytes(tmp, bytes);
+        File.Move(tmp, path, overwrite: true);
     }
 
     private static void TryDelete(string path)

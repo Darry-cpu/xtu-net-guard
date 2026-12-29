@@ -34,6 +34,7 @@ class NetworkBinder(context: Context) {
     private val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java)
     private val liveWifiNetworks = ConcurrentHashMap<Network, NetworkCapabilities>()
     private val liveLinkProps = ConcurrentHashMap<Network, LinkProperties>()
+    private val liveVpnNetworks = ConcurrentHashMap.newKeySet<Network>()
 
     @Volatile
     private var vpnObserved: Boolean = false
@@ -73,11 +74,13 @@ class NetworkBinder(context: Context) {
 
     private val vpnCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            vpnObserved = true
+            liveVpnNetworks.add(network)
+            vpnObserved = liveVpnNetworks.isNotEmpty()
         }
 
         override fun onLost(network: Network) {
-            vpnObserved = checkVpnActiveFallback()
+            liveVpnNetworks.remove(network)
+            vpnObserved = liveVpnNetworks.isNotEmpty()
         }
     }
 

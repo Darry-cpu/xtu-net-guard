@@ -43,9 +43,19 @@ public sealed class WindowsGuardCoordinator : IDisposable
     private readonly SemaphoreSlim _mutex = new(1, 1);
 
     private readonly System.Threading.Timer _bgTimer;
+    private readonly CancellationTokenSource _disposeCts = new();
     private int _bgTickCount;
+    private int _bgTickRunning;
     private int _networkChangeGen;
+    private volatile bool _hardFuseActive;
     private volatile bool _disposed;
+    private string _hardFuseReason = "";
+
+    public void ClearHardFuse()
+    {
+        _hardFuseActive = false;
+        _hardFuseReason = "";
+    }
 
     public GuardSnapshot CurrentSnapshot { get; private set; }
     public List<OnlineDevice> OnlineDevices { get; private set; } = new();
@@ -65,6 +75,9 @@ public sealed class WindowsGuardCoordinator : IDisposable
             settings.Current.LastStatusDetail,
             settings.Current.CooldownUntilEpochSec);
 
+        // Kick off initial Windows SRUM monthly campus traffic calibration in background
+        _traffic.TriggerSrumRefreshAsync(force: true);
+
         // Background 60s probe + 240s heartbeat + monthly traffic checkpoint
         _bgTimer = new System.Threading.Timer(_ => _ = RunBackgroundTickAsync(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60));
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -73,13 +86,19 @@ public sealed class WindowsGuardCoordinator : IDisposable
 
     private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
     {
+        if (_disposed || _hardFuseActive) return;
         if (e.Mode == PowerModes.Resume && _settings.Current.AutoReconnectOnWake)
         {
             _settings.AppendMaskedLog("检测到 Windows 休眠唤醒，延迟 3 秒自动检测并恢复校园网");
             _ = Task.Run(async () =>
             {
-                await Task.Delay(3000);
-                await ConnectAsync(HandoverTrigger.FOREGROUND_SCREEN_ON);
+                try
+                {
+                    await Task.Delay(3000, _disposeCts.Token);
+                    if (_disposed || _hardFuseActive) return;
+                    await ConnectAsync(HandoverTrigger.FOREGROUND_SCREEN_ON);
+                }
+                catch { }
             });
         }
     }
@@ -91,13 +110,13 @@ public sealed class WindowsGuardCoordinator : IDisposable
         var gen = Interlocked.Increment(ref _networkChangeGen);
         _ = Task.Run(async () =>
         {
-            await Task.Delay(1500);
-            // Debounce rapid DHCP/adapter bursts so we only probe once after network settles
-            if (_disposed || Volatile.Read(ref _networkChangeGen) != gen) return;
             try
             {
+                await Task.Delay(1500, _disposeCts.Token);
+                // Debounce rapid DHCP/adapter bursts so we only probe once after network settles
+                if (_disposed || Volatile.Read(ref _networkChangeGen) != gen) return;
                 var snap = await ProbeOnlyAsync();
-                if (!_disposed && snap.UiState == GuardUiState.PORTAL_REQUIRED && _secure.LoadCredentials() is not null)
+                if (!_disposed && !_hardFuseActive && snap.UiState == GuardUiState.PORTAL_REQUIRED && _secure.LoadCredentials() is not null)
                     await ConnectAsync(HandoverTrigger.FOREGROUND_SCREEN_ON);
             }
             catch { }
@@ -107,20 +126,26 @@ public sealed class WindowsGuardCoordinator : IDisposable
     private async Task RunBackgroundTickAsync()
     {
         if (_disposed) return;
-        _bgTickCount++;
+        if (Interlocked.CompareExchange(ref _bgTickRunning, 1, 0) != 0) return;
+        var tick = Interlocked.Increment(ref _bgTickCount);
         try
         {
             var snap = await ProbeOnlyAsync();
-            if (snap.UiState == GuardUiState.PORTAL_REQUIRED && _secure.LoadCredentials() is not null)
+            if (_disposed) return;
+            if (!_hardFuseActive && snap.UiState == GuardUiState.PORTAL_REQUIRED && _secure.LoadCredentials() is not null)
             {
                 await ConnectAsync(HandoverTrigger.FOREGROUND_SCREEN_ON);
             }
-            else if (snap.UiState == GuardUiState.ONLINE && _settings.Current.HeartbeatEnabled && _bgTickCount % 4 == 0)
+            else if (snap.UiState == GuardUiState.ONLINE && _settings.Current.HeartbeatEnabled && tick % 4 == 0)
             {
                 await SendHeartbeatAsync();
             }
         }
         catch { }
+        finally
+        {
+            Volatile.Write(ref _bgTickRunning, 0);
+        }
     }
 
     private XtuSelfServiceClient BuildSelfClient()
@@ -139,13 +164,15 @@ public sealed class WindowsGuardCoordinator : IDisposable
     private void SyncServerProtectedDevices(List<OnlineDevice> devices)
     {
         var liveUuids = devices.Select(d => d.SessionKey).Where(s => !string.IsNullOrWhiteSpace(s)).ToHashSet();
+        var liveProtectedIps = devices
+            .Where(x => x.IsServerTaggedProtected && !string.IsNullOrWhiteSpace(x.Ip))
+            .Select(x => x.Ip)
+            .ToHashSet(StringComparer.Ordinal);
         _settings.Update(d =>
         {
-            if (liveUuids.Count > 0)
-            {
-                var kept = d.ProtectedSessionKeys.Where(liveUuids.Contains).ToHashSet();
-                if (kept.Count > 0) d.ProtectedSessionKeys = kept;
-            }
+            // Prune stale session keys and dynamic DHCP IPs against live online devices
+            d.ProtectedSessionKeys = d.ProtectedSessionKeys.Where(liveUuids.Contains).ToHashSet(StringComparer.Ordinal);
+            d.ProtectedIps = d.ProtectedIps.Where(ip => liveProtectedIps.Contains(ip) || devices.Any(dev => dev.Ip == ip && d.ProtectedSessionKeys.Contains(dev.SessionKey))).ToHashSet(StringComparer.Ordinal);
             foreach (var dev in devices.Where(x => x.IsServerTaggedProtected))
             {
                 if (!string.IsNullOrWhiteSpace(dev.Mac)) d.ProtectedMacs.Add(MacNormalizer.Normalize(dev.Mac));
@@ -161,12 +188,13 @@ public sealed class WindowsGuardCoordinator : IDisposable
     /// </summary>
     private void SchedulePcAutoProtectTag(string studentId, string password)
     {
-        if (!_settings.Current.AutoProtectThisPc) return;
+        if (_disposed || !_settings.Current.AutoProtectThisPc) return;
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(1200);
+                await Task.Delay(1200, _disposeCts.Token);
+                if (_disposed) return;
                 var self = BuildSelfClient();
                 var res = self.ListOnlineDevices(studentId, password);
                 PersistSelfCookies(self);
@@ -202,7 +230,9 @@ public sealed class WindowsGuardCoordinator : IDisposable
     public async Task<GuardSnapshot> ProbeOnlyAsync()
     {
         if (_disposed) return CurrentSnapshot;
-        try { await _mutex.WaitAsync(); } catch (ObjectDisposedException) { return CurrentSnapshot; }
+        bool acquired = false;
+        try { await _mutex.WaitAsync(_disposeCts.Token); acquired = true; }
+        catch { return CurrentSnapshot; }
         try
         {
             if (_disposed) return CurrentSnapshot;
@@ -221,6 +251,8 @@ public sealed class WindowsGuardCoordinator : IDisposable
                         Publish(GuardUiState.ONLINE, "湘大校园网已连通", $"{nic.Name} ({nic.Ipv4}){profileTag} 外网畅通", nic),
                     ProbeStatus.EXTERNAL_WIFI_ONLINE =>
                         Publish(GuardUiState.EXTERNAL_WIFI, "非湘大校园网", string.IsNullOrWhiteSpace(res.Detail) ? "当前连的是校外网络或手机热点，保持静默" : res.Detail, nic),
+                    ProbeStatus.XTU_PORTAL_REQUIRED when _hardFuseActive =>
+                        Publish(GuardUiState.HARD_FUSE, "账号或余额异常（已熔断防锁号）", string.IsNullOrWhiteSpace(_hardFuseReason) ? "请核对账号密码后手动点击连网" : _hardFuseReason, nic),
                     ProbeStatus.XTU_PORTAL_REQUIRED =>
                         Publish(GuardUiState.PORTAL_REQUIRED, "湘大校园网 · 待登录", $"点一下「一键连网」即可上网{profileTag}", nic),
                     ProbeStatus.OTHER_PORTAL =>
@@ -230,7 +262,7 @@ public sealed class WindowsGuardCoordinator : IDisposable
                 };
             });
         }
-        finally { _mutex.Release(); }
+        finally { if (acquired) SafeReleaseMutex(); }
     }
 
     public async Task<SelfServiceResult<List<OnlineDevice>>> FetchOnlineDevicesAsync(
@@ -275,13 +307,22 @@ public sealed class WindowsGuardCoordinator : IDisposable
         {
             var nic = DirectHttpTransport.DetectActivePhysicalNic();
             var isSelf = device.IsCurrentDevice || (nic is not null && device.Ip == nic.Ipv4);
-            if (isSelf) _traffic.FlushAndMarkOffline(nic);
 
             var self = BuildSelfClient();
+            var auth = self.EnsureAuthenticated(creds.StudentId, creds.Password);
+            if (!auth.IsSuccess)
+            {
+                PersistSelfCookies(self);
+                return new SelfServiceResult<List<OnlineDevice>>(auth.Status, null, auth.Challenge, auth.Message);
+            }
             var k = self.KickDevice(device);
             if (!k.IsSuccess)
+            {
+                PersistSelfCookies(self);
                 return new SelfServiceResult<List<OnlineDevice>>(k.Status, null, k.Challenge, k.Message);
+            }
 
+            if (isSelf) _traffic.FlushAndMarkOffline();
             _settings.AppendMaskedLog(isSelf ? $"已主动下线本机 {device.Ip}" : $"已提交下线指令 {device.CleanDisplayName} ({device.Ip})", creds.StudentId, creds.Password);
             if (isSelf)
             {
@@ -303,6 +344,7 @@ public sealed class WindowsGuardCoordinator : IDisposable
 
     public async Task<bool> ToggleProtectDeviceAsync(OnlineDevice device, bool protect)
     {
+        var creds = _secure.LoadCredentials();
         _settings.Update(s =>
         {
             var nm = MacNormalizer.Normalize(device.Mac);
@@ -323,6 +365,15 @@ public sealed class WindowsGuardCoordinator : IDisposable
         return await Task.Run(() =>
         {
             var self = BuildSelfClient();
+            if (creds is not null)
+            {
+                var auth = self.EnsureAuthenticated(creds.StudentId, creds.Password);
+                if (!auth.IsSuccess)
+                {
+                    PersistSelfCookies(self);
+                    return false;
+                }
+            }
             var ok = self.TagDeviceProtectedOnServer(device, protect, device.IsCurrentDevice ? Environment.MachineName : null);
             PersistSelfCookies(self);
             _settings.AppendMaskedLog(protect ? $"已锁定保护在线会话 {device.Ip}（云端同步={ok}）" : $"已取消锁定保护 {device.Ip}");
@@ -369,7 +420,9 @@ public sealed class WindowsGuardCoordinator : IDisposable
         HandoverTrigger trigger, string captchaCode = "", CasCaptchaChallenge? pending = null)
     {
         if (_disposed) return new ConnectOutcome(CurrentSnapshot);
-        try { await _mutex.WaitAsync(); } catch (ObjectDisposedException) { return new ConnectOutcome(CurrentSnapshot); }
+        bool acquired = false;
+        try { await _mutex.WaitAsync(_disposeCts.Token); acquired = true; }
+        catch { return new ConnectOutcome(CurrentSnapshot); }
         try
         {
             if (_disposed) return new ConnectOutcome(CurrentSnapshot);
@@ -384,12 +437,17 @@ public sealed class WindowsGuardCoordinator : IDisposable
 
             if (trigger == HandoverTrigger.USER_MANUAL)
             {
+                ClearHardFuse();
                 var st = _settings.GetHandoverState();
                 if (st.CooldownUntilEpochSec.HasValue)
                 {
                     _settings.SaveHandoverState(st with { CooldownUntilEpochSec = null, RecentKickConflictCount = 0 });
                     _settings.AppendMaskedLog("用户主动连网，已解除冷却期", creds.StudentId, creds.Password);
                 }
+            }
+            else if (_hardFuseActive)
+            {
+                return new ConnectOutcome(CurrentSnapshot);
             }
 
             var nic = DirectHttpTransport.DetectActivePhysicalNic();
@@ -438,6 +496,8 @@ public sealed class WindowsGuardCoordinator : IDisposable
             }
             if (loginRes.IsHardFuse)
             {
+                _hardFuseActive = true;
+                _hardFuseReason = loginRes.Message;
                 AlertRaised?.Invoke("校园网认证熔断", $"已暂停自动重试防锁号：{loginRes.Message}");
                 return new ConnectOutcome(Publish(GuardUiState.HARD_FUSE, "账号或余额异常", loginRes.Message, nic));
             }
@@ -447,14 +507,19 @@ public sealed class WindowsGuardCoordinator : IDisposable
             }
             return new ConnectOutcome(Publish(GuardUiState.PORTAL_REQUIRED, "登录未通过", string.IsNullOrWhiteSpace(loginRes.Message) ? "门户认证失败，请重试" : loginRes.Message, nic));
         }
-        finally { _mutex.Release(); }
+        finally { if (acquired) SafeReleaseMutex(); }
     }
 
     public async Task<GuardSnapshot> KickDeviceAndConnectAsync(OnlineDevice target)
     {
-        await _mutex.WaitAsync();
+        if (_disposed) return CurrentSnapshot;
+        bool acquired = false;
+        try { await _mutex.WaitAsync(_disposeCts.Token); acquired = true; }
+        catch { return CurrentSnapshot; }
         try
         {
+            if (_disposed) return CurrentSnapshot;
+            ClearHardFuse();
             var creds = _secure.LoadCredentials();
             if (creds is null)
                 return Publish(GuardUiState.HARD_FUSE, "未配置账号", "请先在「设置」中保存账号", null);
@@ -473,9 +538,14 @@ public sealed class WindowsGuardCoordinator : IDisposable
             var qs = probe.QueryString ?? "";
             var portalBase = PortalAllowList.ExtractPortalBase(probe.RedirectUrl);
             var svc = string.IsNullOrWhiteSpace(_settings.Current.ServiceOverride) ? null : _settings.Current.ServiceOverride;
-            return await KickAndLoginWithGatewayWaitAsync(target, portal, BuildSelfClient(), nic, qs, portalBase, svc, creds);
+            var self = BuildSelfClient();
+            var auth = await Task.Run(() => self.EnsureAuthenticated(creds.StudentId, creds.Password));
+            PersistSelfCookies(self);
+            if (!auth.IsSuccess)
+                return Publish(GuardUiState.PORTAL_REQUIRED, "自助服务认证未通过", auth.Message, nic);
+            return await KickAndLoginWithGatewayWaitAsync(target, portal, self, nic, qs, portalBase, svc, creds);
         }
-        finally { _mutex.Release(); }
+        finally { if (acquired) SafeReleaseMutex(); }
     }
 
     private async Task<ConnectOutcome?> RunPreFlightHandoverAsync(
@@ -643,32 +713,48 @@ public sealed class WindowsGuardCoordinator : IDisposable
         long? cooldown = null, List<OnlineDevice>? manualDevices = null)
     {
         if (state == GuardUiState.ONLINE)
-            _traffic.SampleAndAccumulate(true, nic);
-        else if (state is GuardUiState.OFFLINE or GuardUiState.EXTERNAL_WIFI or GuardUiState.PORTAL_REQUIRED or GuardUiState.HARD_FUSE)
-            _traffic.FlushAndMarkOffline(nic);
-
-        _settings.Update(s =>
         {
-            s.LastStatusTitle = title;
-            s.LastStatusDetail = detail;
-        });
+            _traffic.RegisterCampusNic(nic);
+            _traffic.SampleForState(GuardUiState.ONLINE);
+        }
+        else if (state is GuardUiState.OFFLINE or GuardUiState.EXTERNAL_WIFI or GuardUiState.PORTAL_REQUIRED or GuardUiState.HARD_FUSE)
+        {
+            _traffic.FlushAndMarkOffline();
+        }
 
-        var snap = new GuardSnapshot(state, title, detail, cooldown ?? _settings.Current.CooldownUntilEpochSec, manualDevices);
+        // Only rewrite settings.json when status text actually changed (avoids redundant 60s SSD writes)
+        var prev = _settings.Current;
+        if (prev.LastStatusTitle != title || prev.LastStatusDetail != detail)
+        {
+            _settings.Update(s =>
+            {
+                s.LastStatusTitle = title;
+                s.LastStatusDetail = detail;
+            });
+        }
+
+        var snap = new GuardSnapshot(state, title, detail, cooldown ?? prev.CooldownUntilEpochSec, manualDevices);
         CurrentSnapshot = snap;
         SnapshotChanged?.Invoke(snap);
         return snap;
+    }
+
+    private void SafeReleaseMutex()
+    {
+        try { _mutex.Release(); } catch (ObjectDisposedException) { } catch (SemaphoreFullException) { }
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        try { _disposeCts.Cancel(); } catch { }
         _bgTimer.Dispose();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
-        _traffic.FlushAndMarkOffline(DirectHttpTransport.DetectActivePhysicalNic());
+        _traffic.FlushAndMarkOffline();
         _transport.Dispose();
         _systemTransport.Dispose();
-        _mutex.Dispose();
+        try { _disposeCts.Dispose(); } catch { }
     }
 }

@@ -40,6 +40,7 @@ public partial class App : System.Windows.Application
         var startMinimized = e.Args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
         var main = new MainWindow(this, startMinimized);
         MainWindow = main;
+        SessionEnding += (_, _) => main.ExitApplication();
         if (!startMinimized)
         {
             main.Show();

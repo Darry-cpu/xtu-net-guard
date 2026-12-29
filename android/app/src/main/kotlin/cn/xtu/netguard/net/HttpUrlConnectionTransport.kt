@@ -20,18 +20,11 @@ class HttpUrlConnectionTransport(
 ) : HttpTransport {
 
     companion object {
-        private val IPV4_LITERAL = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
+        private const val MAX_BODY_BYTES = 2 * 1024 * 1024 // 2 MB cap against rogue captive-portal responses
     }
 
     override fun execute(request: HttpRequest): HttpResponse {
         val url = URL(request.url)
-        val host = url.host.orEmpty()
-
-        // When bound to a specific physical Wi-Fi Network, pre-resolve non-IP hosts strictly through it
-        // so bypassable VPN DNS cannot hijack portal hosts.
-        if (wifiNetwork != null && host.isNotBlank() && !IPV4_LITERAL.matches(host)) {
-            wifiNetwork.getAllByName(host)
-        }
 
         val conn = (if (wifiNetwork != null) {
             wifiNetwork.openConnection(url, Proxy.NO_PROXY)
@@ -70,7 +63,7 @@ class HttpUrlConnectionTransport(
 
             val code = conn.responseCode
             val stream = if (code in 200..399) conn.inputStream else conn.errorStream
-            val rawBytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+            val rawBytes = stream?.use { readCappedBytes(it, MAX_BODY_BYTES) } ?: ByteArray(0)
             val contentType = conn.contentType.orEmpty()
             val responseBody = if (contentType.startsWith("image/", ignoreCase = true)) {
                 ""
@@ -94,6 +87,19 @@ class HttpUrlConnectionTransport(
         } finally {
             conn.disconnect()
         }
+    }
+
+    private fun readCappedBytes(input: java.io.InputStream, maxBytes: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8 * 1024)
+        var remaining = maxBytes
+        while (remaining > 0) {
+            val n = input.read(buf, 0, minOf(buf.size, remaining))
+            if (n <= 0) break
+            out.write(buf, 0, n)
+            remaining -= n
+        }
+        return out.toByteArray()
     }
 }
 

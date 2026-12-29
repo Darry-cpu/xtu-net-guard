@@ -198,6 +198,15 @@ class PortalClient(
                 }
             }
             if (body.contains("eportal/index.jsp")) {
+                val hasAllowedHost = PortalAllowList.ALLOWED_HOSTS.any { body.contains(it, ignoreCase = true) }
+                if (!hasAllowedHost) {
+                    return ProbeResult(
+                        status = ProbeStatus.OTHER_PORTAL,
+                        probeUrl = url,
+                        httpStatus = resp.statusCode,
+                        detail = "Inline eportal/index.jsp without allow-listed XTU host",
+                    )
+                }
                 val relQs = RELATIVE_EPORTAL_REGEX.find(body)?.groupValues?.getOrNull(1)?.replace("&amp;", "&")
                 return ProbeResult(
                     status = ProbeStatus.XTU_PORTAL_REQUIRED,

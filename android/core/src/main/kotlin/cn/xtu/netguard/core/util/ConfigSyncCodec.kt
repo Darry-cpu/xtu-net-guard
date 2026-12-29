@@ -75,10 +75,11 @@ object ConfigSyncCodec {
                     val o = rArr.optJSONObject(i) ?: continue
                     val m = MacNormalizer.normalize(o.optString("m", ""))
                     if (m.isNotEmpty()) {
+                        val rawAlias = if (o.isNull("a")) "" else o.optString("a", "").let { if (it.equals("null", true)) "" else it }
                         rules += PreemptibleRule(
                             mac = m,
                             priority = o.optInt("p", 50).coerceIn(1, 100),
-                            alias = o.optString("a", ""),
+                            alias = rawAlias,
                         )
                     }
                 }

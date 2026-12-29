@@ -43,9 +43,11 @@ class QuickConnectTileService : TileService() {
             }
         }
         app.applicationScope.launch {
-            val (snap, _) = runCatching {
-                app.coordinator.connect(HandoverTrigger.USER_MANUAL)
-            }.getOrNull() ?: return@launch
+            val snap = try {
+                app.coordinator.connect(HandoverTrigger.USER_MANUAL).first
+            } catch (_: Exception) {
+                app.coordinator.snapshot.value
+            }
             if (listening) {
                 withContext(Dispatchers.Main.immediate) {
                     runCatching { updateTileFromSnapshot(snap) }

@@ -35,8 +35,11 @@ import cn.xtu.netguard.core.protocol.SelfServiceResult
 import cn.xtu.netguard.core.update.UpdateCheckResult
 import cn.xtu.netguard.core.util.MacNormalizer
 import cn.xtu.netguard.net.LocalTrafficMonitor
+import cn.xtu.netguard.net.SystemWifiStatsReader
 import cn.xtu.netguard.net.WifiControlHelper
 import cn.xtu.netguard.net.WifiDisableOutcome
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import cn.xtu.netguard.service.AppUpdateChecker
 import cn.xtu.netguard.service.GuardSnapshot
 import cn.xtu.netguard.service.GuardUiState
@@ -102,7 +105,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvBadgeSeamless: TextView
     private lateinit var tvBadgeStrict: TextView
 
-    private val speedMeter = LocalTrafficMonitor()
     private var pulseAnimator: ObjectAnimator? = null
     private var foregroundProbeJob: Job? = null
     private var trafficTickerJob: Job? = null
@@ -120,7 +122,10 @@ class MainActivity : AppCompatActivity() {
         observeCoordinator()
         requestNotificationPermissionIfNeeded()
 
-        val initialTab = intent?.getIntExtra(EXTRA_OPEN_TAB, TAB_HOME) ?: TAB_HOME
+        val initialTab = savedInstanceState?.getInt(KEY_CURRENT_TAB)
+            ?: intent?.getIntExtra(EXTRA_OPEN_TAB, TAB_HOME)
+            ?: TAB_HOME
+        currentTab = initialTab
         viewPagerMain.setCurrentItem(initialTab, false)
         dockIndicator.post {
             applyDockVisualProgress(initialTab.toFloat())
@@ -186,10 +191,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(KEY_CURRENT_TAB, currentTab)
+    }
+
     override fun onPause() {
-        val isOnline = app.coordinator.snapshot.value.uiState == GuardUiState.ONLINE
-        if (isOnline) {
-            app.monthlyTraffic.sampleAndAccumulate(isCampusWifiOnline = true)
+        val state = app.coordinator.snapshot.value.uiState
+        if (state == GuardUiState.ONLINE) {
+            app.applicationScope.launch(Dispatchers.IO) {
+                val vpn = app.networkBinder.findActiveWifi()?.vpnActive == true
+                runCatching { app.monthlyTraffic.sampleForState(state, isVpnActive = vpn) }
+            }
         }
         foregroundProbeJob?.cancel()
         foregroundProbeJob = null
@@ -282,7 +295,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyDockVisualProgress(progress: Float) {
-        val travel = (dockTabDevices.x - dockTabHome.x).takeIf { it > 0f }
+        val travel = (dockTabDevices.x - dockTabHome.x).takeIf { abs(it) > 1f }
             ?: (resources.displayMetrics.density * 134f)
         dockIndicator.translationX = travel * progress
 
@@ -359,19 +372,38 @@ class MainActivity : AppCompatActivity() {
         }
         homePageView.findViewById<View>(R.id.cardTrafficMonitor).setOnClickListener {
             HapticHelper.click(it)
-            val isCampusOnline = app.coordinator.snapshot.value.uiState == GuardUiState.ONLINE
-            val snap = app.monthlyTraffic.sampleAndAccumulate(isCampusOnline)
-            renderMonthlyTraffic(snap, 0L, 0L, isCampusOnline)
-            Toast.makeText(
-                this,
-                "${MonthlyTrafficStore.formatMonthLabel(snap.monthKey)}校园网累计 ${LocalTrafficMonitor.formatBytes(snap.monthTotalBytes)}（断网重连自动续计）",
-                Toast.LENGTH_SHORT,
-            ).show()
+            if (!SystemWifiStatsReader.hasUsageStatsPermission(this)) {
+                GlassDialogHelper.showConfirm(
+                    context = this,
+                    title = "开启系统精准流量统计？",
+                    message = "开启「使用情况访问权限」后，即使关闭本 App 或重启手机，也能直接读取系统底层 Wi-Fi 统计，精准对齐系统设置且绝不重复计算流量。\n\n仅用于读取本月 Wi-Fi 统计，无需任何定位权限。",
+                    confirmText = "去开启",
+                    cancelText = "暂不",
+                    onConfirm = {
+                        if (!SystemWifiStatsReader.openUsageAccessSettings(this)) {
+                            Toast.makeText(this, "请在系统设置中搜索「使用情况访问权限」并允许本应用", Toast.LENGTH_LONG).show()
+                        }
+                    },
+                )
+                return@setOnClickListener
+            }
+            lifecycleScope.launch {
+                val state = app.coordinator.snapshot.value.uiState
+                val vpn = app.networkBinder.findActiveWifi()?.vpnActive == true
+                val snap = withContext(Dispatchers.IO) {
+                    app.monthlyTraffic.sampleForState(state, isVpnActive = vpn, forceSystemRefresh = true)
+                }
+                renderMonthlyTraffic(snap, state == GuardUiState.ONLINE)
+                Toast.makeText(
+                    this@MainActivity,
+                    "${MonthlyTrafficStore.formatMonthLabel(snap.monthKey)}系统精准统计：${LocalTrafficMonitor.formatBytes(snap.monthTotalBytes)}（下载 ${LocalTrafficMonitor.formatBytes(snap.monthRxBytes)} · 上传 ${LocalTrafficMonitor.formatBytes(snap.monthTxBytes)}）",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
         }
 
         btnPrimaryConnect.setOnClickListener {
-            val hasCreds = app.secureStore.loadCredentials() != null
-            if (!hasCreds) {
+            if (!app.secureStore.hasSavedCredentials) {
                 HapticHelper.reject(it)
                 cardQuickSetup.visibility = View.VISIBLE
                 etQuickUser.requestFocus()
@@ -445,21 +477,24 @@ class MainActivity : AppCompatActivity() {
 
     private fun startTrafficTicker() {
         trafficTickerJob?.cancel()
-        speedMeter.resetSession()
         renderMonthlyTraffic(
             app.monthlyTraffic.peekCurrent(),
-            0L,
-            0L,
             isCampusOnline = app.coordinator.snapshot.value.uiState == GuardUiState.ONLINE,
         )
         trafficTickerJob = lifecycleScope.launch {
+            var firstTick = true
             while (isActive) {
-                val isCampusOnline = app.coordinator.snapshot.value.uiState == GuardUiState.ONLINE
-                val ledger = app.monthlyTraffic.sampleAndAccumulate(isCampusOnline)
-                val speed = speedMeter.sample()
-                val rxRate = if (isCampusOnline) speed.rxBytesPerSec else 0L
-                val txRate = if (isCampusOnline) speed.txBytesPerSec else 0L
-                renderMonthlyTraffic(ledger, rxRate, txRate, isCampusOnline)
+                val state = app.coordinator.snapshot.value.uiState
+                val vpn = app.networkBinder.findActiveWifi()?.vpnActive == true
+                val snap = withContext(Dispatchers.IO) {
+                    app.monthlyTraffic.sampleForState(
+                        uiState = state,
+                        isVpnActive = vpn,
+                        forceSystemRefresh = firstTick,
+                    )
+                }
+                firstTick = false
+                renderMonthlyTraffic(snap, state == GuardUiState.ONLINE)
                 delay(2_000L)
             }
         }
@@ -467,18 +502,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderMonthlyTraffic(
         snap: MonthlyTrafficSnapshot,
-        rxBytesPerSec: Long,
-        txBytesPerSec: Long,
         isCampusOnline: Boolean,
     ) {
         tvTrafficMonth.text = MonthlyTrafficStore.formatMonthLabel(snap.monthKey)
         tvLiveSpeed.text = if (isCampusOnline) {
-            "↓ ${LocalTrafficMonitor.formatSpeed(rxBytesPerSec)}  ↑ ${LocalTrafficMonitor.formatSpeed(txBytesPerSec)}"
+            "↓ ${LocalTrafficMonitor.formatSpeed(snap.rxBytesPerSec)}  ↑ ${LocalTrafficMonitor.formatSpeed(snap.txBytesPerSec)}"
         } else {
             "待连校园网"
         }
         tvTrafficMain.text = LocalTrafficMonitor.formatBytes(snap.monthTotalBytes)
-        val tail = if (isCampusOnline) "计费持续记录中" else "断网重连自动续计"
+        val tail = snap.sourceLabel.ifBlank {
+            if (isCampusOnline) "实时统计中" else "断网重连自动续计"
+        }
         tvTrafficSub.text = "下载 ${LocalTrafficMonitor.formatBytes(snap.monthRxBytes)} · 上传 ${LocalTrafficMonitor.formatBytes(snap.monthTxBytes)} · $tail"
     }
 
@@ -545,7 +580,7 @@ class MainActivity : AppCompatActivity() {
             app.coordinator.snapshot.collect { snap ->
                 renderSnapshot(snap)
                 val isOnline = snap.uiState == GuardUiState.ONLINE
-                renderMonthlyTraffic(app.monthlyTraffic.peekCurrent(), 0L, 0L, isOnline)
+                renderMonthlyTraffic(app.monthlyTraffic.peekCurrent(), isOnline)
             }
         }
         lifecycleScope.launch {
@@ -745,7 +780,7 @@ class MainActivity : AppCompatActivity() {
                                     }
                                 }
                                 is SelfServiceResult.Failure -> {
-                                    if (outcome.wasCurrentDevice && app.settings.autoCloseWifiAfterSelfKick) {
+                                    if (outcome.kickSucceeded && outcome.wasCurrentDevice && app.settings.autoCloseWifiAfterSelfKick) {
                                         WifiControlHelper.disableWifiOrOpenPanel(this@MainActivity)
                                         Toast.makeText(this@MainActivity, "本机已下线，已触发关闭 Wi-Fi", Toast.LENGTH_LONG).show()
                                     } else {
@@ -873,6 +908,7 @@ class MainActivity : AppCompatActivity() {
         if (cd != null && cd > nowSec) {
             val remMin = ((cd - nowSec) + 59) / 60
             tvHeroPill.visibility = View.VISIBLE
+            tvHeroPill.setTextColor(ContextCompat.getColor(this, R.color.xtu_status_warn))
             tvHeroPill.text = "防互踢冷却中 · 剩余约 ${remMin} 分钟（点击按钮立刻解除）"
         } else if (snap.uiState == GuardUiState.ONLINE) {
             tvHeroPill.visibility = View.VISIBLE
@@ -890,9 +926,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshDashboardMeta() {
-        val creds = app.secureStore.loadCredentials()
-        cardQuickSetup.visibility = if (creds == null) View.VISIBLE else View.GONE
-        if (creds == null && app.secureStore.corruptionRecovered) {
+        val hasCreds = app.secureStore.hasSavedCredentials
+        cardQuickSetup.visibility = if (!hasCreds) View.VISIBLE else View.GONE
+        if (!hasCreds && app.secureStore.consumeCorruptionRecovered()) {
             Toast.makeText(this, "系统密钥已变更，请重新填写学号密码", Toast.LENGTH_LONG).show()
         }
 
@@ -900,8 +936,10 @@ class MainActivity : AppCompatActivity() {
             HandoverMode.PERSONAL_SEAMLESS -> "智能无感"
             HandoverMode.STRICT -> "安全确认"
         }
-        val protectedCount = app.settings.getProtectedIps().size
-            .coerceAtLeast(app.settings.getProtectedSessionKeys().size.coerceAtMost(2))
+        val protectedCount = maxOf(
+            app.settings.getProtectedIps().size,
+            app.settings.getProtectedSessionKeys().size,
+        ).coerceAtMost(2)
         tvBentoProtected.text = when {
             protectedCount > 0 -> "已锁定保护 $protectedCount 台电脑"
             app.settings.protectLongestOnlineEnabled -> "自动保护在线最久电脑"
@@ -964,6 +1002,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_OPEN_TAB = "extra_open_tab"
+        private const val KEY_CURRENT_TAB = "key_current_tab"
         const val TAB_HOME = 0
         const val TAB_DEVICES = 1
     }

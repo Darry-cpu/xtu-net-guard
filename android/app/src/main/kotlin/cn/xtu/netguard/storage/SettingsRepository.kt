@@ -117,11 +117,18 @@ class SettingsRepository(context: Context) {
     }
 
     fun pruneProtectedSessionKeys(liveUuids: Set<String>) {
-        if (liveUuids.isEmpty()) return
         val current = getProtectedSessionKeys()
         val kept = current.filter { it in liveUuids }.toSet()
-        if (kept.size != current.size && kept.isNotEmpty()) {
+        if (kept.size != current.size) {
             prefs.edit().putStringSet(KEY_PROTECTED_UUIDS, kept).apply()
+        }
+    }
+
+    fun pruneProtectedIps(liveAllowedIps: Set<String>) {
+        val current = getProtectedIps()
+        val kept = current.filter { it in liveAllowedIps }.toSet()
+        if (kept.size != current.size) {
+            prefs.edit().putStringSet(KEY_PROTECTED_IPS, kept).apply()
         }
     }
 

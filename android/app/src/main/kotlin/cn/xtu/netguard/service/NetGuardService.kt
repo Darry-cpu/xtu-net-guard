@@ -76,15 +76,19 @@ class NetGuardService : Service() {
         }
 
         override fun onLost(network: Network) {
-            app.monthlyTraffic.flushAndMarkOffline()
-            stopHeartbeat()
+            // Only flush & stop heartbeat if NO active Wi-Fi remains (avoids roaming/dual-STA drops)
+            if (app.networkBinder.findActiveWifi() == null) {
+                app.applicationScope.launch {
+                    app.monthlyTraffic.flushAndMarkOffline(isVpnActive = false)
+                }
+                stopHeartbeat()
+            }
         }
     }
 
-    override fun onCreate() {
-        super.onCreate()
+    private fun startForegroundSafe(): Boolean {
         val notif = buildNotification(app.settings.lastStatusTitle, app.settings.lastStatusDetail)
-        val fgStarted = runCatching {
+        return runCatching {
             val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             } else {
@@ -93,7 +97,11 @@ class NetGuardService : Service() {
             ServiceCompat.startForeground(this, NOTIF_ID, notif, fgsType)
             true
         }.getOrDefault(false)
-        if (!fgStarted) {
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        if (!startForegroundSafe()) {
             stopSelf()
             return
         }
@@ -114,11 +122,16 @@ class NetGuardService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        // Satisfy Android 12–16 per-startForegroundService contract even when service is already alive
+        startForegroundSafe()
         return START_STICKY
     }
 
     override fun onDestroy() {
-        app.monthlyTraffic.flushAndMarkOffline()
+        val vpn = app.networkBinder.findActiveWifi()?.vpnActive == true
+        app.applicationScope.launch {
+            app.monthlyTraffic.flushAndMarkOffline(isVpnActive = vpn)
+        }
         stopHeartbeat()
         unregisterMonitors()
         scope.cancel()
@@ -169,9 +182,8 @@ class NetGuardService : Service() {
                 delay(CHECK_INTERVAL_MS)
                 if (!isScreenOn()) break
                 tick++
-                // Detect silent gateway eviction (e.g., kicked by another device while Wi-Fi stayed connected)
+                // probeOnly() already samples monthlyTraffic on Dispatchers.IO inside publish()
                 val probeSnap = app.coordinator.probeOnly()
-                app.monthlyTraffic.sampleAndAccumulate(probeSnap.uiState == GuardUiState.ONLINE)
                 if (probeSnap.uiState == GuardUiState.PORTAL_REQUIRED) {
                     app.coordinator.connect(HandoverTrigger.FOREGROUND_SCREEN_ON)
                 } else if (probeSnap.uiState == GuardUiState.ONLINE) {

@@ -155,13 +155,12 @@ public sealed class HandoverEngine
                 $"No eligible device to auto-kick under mode={mode}.");
         }
 
+        var allHaveDuration = protectLongestOnlineFallback && candidates.All(c => c.Device.OnlineDurationSec >= 0);
         var chosen = candidates
             .OrderBy(c => c.IsSelfTaggedMobile ? 0 : 1)
             .ThenBy(c => c.Tier == DeviceTier.PREEMPTIBLE ? 0 : 1)
             .ThenBy(c => c.Priority)
-            .ThenBy(c => protectLongestOnlineFallback && c.Device.OnlineDurationSec >= 0
-                ? c.Device.OnlineDurationSec
-                : c.Device.LoginTimeEpochSec)
+            .ThenBy(c => allHaveDuration ? c.Device.OnlineDurationSec : c.Device.LoginTimeEpochSec)
             .ThenBy(c => c.Device.Mac, StringComparer.Ordinal)
             .First()
             .Device;

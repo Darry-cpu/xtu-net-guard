@@ -10,6 +10,7 @@
         <item name="android:statusBarColor">@color/xtu_bg</item>
         <item name="android:navigationBarColor">@color/xtu_bg</item>
         <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
         <item name="android:windowAnimationStyle">@style/XtuPageTransitions</item>
     </style>
 

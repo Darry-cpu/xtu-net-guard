@@ -9,3 +9,5 @@
     public <init>(android.content.Context, android.util.AttributeSet);
     public <init>(android.content.Context, android.util.AttributeSet, int);
 }
+# Keep HandoverMode enum names used in cross-platform XTUNG1 config sync (valueOf / name)
+-keep enum cn.xtu.netguard.core.model.HandoverMode { *; }

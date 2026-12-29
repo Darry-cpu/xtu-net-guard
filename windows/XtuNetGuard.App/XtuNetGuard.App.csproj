@@ -7,10 +7,11 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <LangVersion>12.0</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <AssemblyName>XtuNetGuard</AssemblyName>
     <RootNamespace>XtuNetGuard.App</RootNamespace>
-    <Version>1.0.7</Version>
+    <Version>1.0.8</Version>
     <Product>XTU Net Guard</Product>
   </PropertyGroup>
 

@@ -13,7 +13,9 @@ import android.view.Window
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleCoroutineScope
+import androidx.lifecycle.LifecycleOwner
 import cn.xtu.netguard.R
 import cn.xtu.netguard.service.ApkInstallOutcome
 import cn.xtu.netguard.service.AppUpdateChecker
@@ -30,6 +32,20 @@ object GlassDialogHelper {
     private fun isContextAlive(context: Context): Boolean {
         val act = context as? Activity ?: return true
         return !act.isFinishing && !act.isDestroyed
+    }
+
+    /** Prevents WindowLeaked on Activity rotation/destroy by auto-dismissing when LifecycleOwner destroys. */
+    private fun bindAutoDismissOnDestroy(context: Context, dialog: Dialog) {
+        val owner = context as? LifecycleOwner ?: return
+        val observer = object : DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) {
+                if (dialog.isShowing) runCatching { dialog.dismiss() }
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        dialog.setOnDismissListener {
+            runCatching { owner.lifecycle.removeObserver(observer) }
+        }
     }
 
     fun showConfirm(
@@ -68,6 +84,8 @@ object GlassDialogHelper {
             dialog.dismiss()
             onConfirm()
         }
+        dialog.setOnCancelListener { onCancel?.invoke() }
+        bindAutoDismissOnDestroy(context, dialog)
 
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -118,6 +136,8 @@ object GlassDialogHelper {
                 HapticHelper.reject(it)
             }
         }
+        dialog.setOnCancelListener { onCancel?.invoke() }
+        bindAutoDismissOnDestroy(context, dialog)
 
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -243,6 +263,8 @@ object GlassDialogHelper {
             dialog.dismiss()
             onCancel?.invoke()
         }
+        dialog.setOnCancelListener { onCancel?.invoke() }
+        bindAutoDismissOnDestroy(context, dialog)
 
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -365,6 +387,7 @@ object GlassDialogHelper {
             }
         }
         dialog.setOnCancelListener { onFinished() }
+        bindAutoDismissOnDestroy(context, dialog)
 
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -483,19 +506,20 @@ object GlassDialogHelper {
             tvBrowser.visibility = View.VISIBLE
 
             downloadJob?.cancel()
+            var transferEnded = false
             downloadJob = scope.launch {
                 val result = AppUpdateChecker.downloadReleaseApk(
                     context = context,
                     release = release,
                     onStatus = { statusMsg ->
                         view.post {
-                            if (!dialog.isShowing) return@post
+                            if (transferEnded || !dialog.isShowing) return@post
                             tvProgressDetail.text = statusMsg
                         }
                     },
                     onProgress = { downloaded, total, sourceLabel ->
                         view.post {
-                            if (!dialog.isShowing) return@post
+                            if (transferEnded || !dialog.isShowing) return@post
                             if (total > 0L) {
                                 val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
                                 // setProgressCompat safely transitions Material 3 LinearProgressIndicator from indeterminate -> determinate!
@@ -513,6 +537,7 @@ object GlassDialogHelper {
                         }
                     },
                 )
+                transferEnded = true
                 if (!dialog.isShowing) return@launch
                 result.onSuccess { apkFile ->
                     HapticHelper.confirm(view)
@@ -554,7 +579,23 @@ object GlassDialogHelper {
             AppUpdateChecker.openReleaseDownload(context, release)
             dialog.dismiss()
         }
-        dialog.setOnDismissListener { downloadJob?.cancel() }
+        val owner = context as? LifecycleOwner
+        val destroyObserver = if (owner != null) {
+            object : DefaultLifecycleObserver {
+                override fun onDestroy(owner: LifecycleOwner) {
+                    downloadJob?.cancel()
+                    if (dialog.isShowing) runCatching { dialog.dismiss() }
+                }
+            }.also { owner.lifecycle.addObserver(it) }
+        } else {
+            null
+        }
+        dialog.setOnDismissListener {
+            downloadJob?.cancel()
+            if (owner != null && destroyObserver != null) {
+                runCatching { owner.lifecycle.removeObserver(destroyObserver) }
+            }
+        }
 
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))

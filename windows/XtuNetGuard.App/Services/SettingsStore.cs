@@ -49,9 +49,43 @@ public sealed class SettingsStore
         _data = Load();
     }
 
+    /// <summary>
+    /// Returns an isolated snapshot clone so concurrent background updates never race with
+    /// UI or handover-engine iteration over mutable sets/lists.
+    /// </summary>
     public AppSettingsModel Current
     {
-        get { lock (_lock) return _data; }
+        get
+        {
+            lock (_lock)
+            {
+                return new AppSettingsModel
+                {
+                    HandoverMode = _data.HandoverMode,
+                    AutoProtectThisPc = _data.AutoProtectThisPc,
+                    HeartbeatEnabled = _data.HeartbeatEnabled,
+                    AutoReconnectOnWake = _data.AutoReconnectOnWake,
+                    ProtectLongestOnline = _data.ProtectLongestOnline,
+                    MinimizeToTrayOnClose = _data.MinimizeToTrayOnClose,
+                    OnboardingCompleted = _data.OnboardingCompleted,
+                    LastUpdateCheckEpochMs = _data.LastUpdateCheckEpochMs,
+                    IgnoredUpdateTag = _data.IgnoredUpdateTag,
+                    ThemeMode = _data.ThemeMode,
+                    ServiceOverride = _data.ServiceOverride,
+                    LastSessionId = _data.LastSessionId,
+                    LastStatusTitle = _data.LastStatusTitle,
+                    LastStatusDetail = _data.LastStatusDetail,
+                    ProtectedMacs = new HashSet<string>(_data.ProtectedMacs, StringComparer.OrdinalIgnoreCase),
+                    ProtectedSessionKeys = new HashSet<string>(_data.ProtectedSessionKeys, StringComparer.Ordinal),
+                    ProtectedIps = new HashSet<string>(_data.ProtectedIps, StringComparer.Ordinal),
+                    PreemptibleRules = new List<PreemptibleRule>(_data.PreemptibleRules),
+                    LastSelfKickEpochSec = _data.LastSelfKickEpochSec,
+                    RecentKickConflictCount = _data.RecentKickConflictCount,
+                    CooldownUntilEpochSec = _data.CooldownUntilEpochSec,
+                    MaskedLogs = new List<string>(_data.MaskedLogs)
+                };
+            }
+        }
     }
 
     public void Update(Action<AppSettingsModel> mutator)
@@ -158,7 +192,9 @@ public sealed class SettingsStore
         try
         {
             var json = JsonSerializer.Serialize(_data, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(_path, json);
+            var tmp = _path + ".tmp";
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, _path, overwrite: true);
         }
         catch { }
     }

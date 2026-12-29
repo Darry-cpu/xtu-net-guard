@@ -171,7 +171,11 @@ public sealed class XtuSelfServiceClient
             if (landed is null)
                 return new SelfServiceResult<bool>(SelfServiceStatus.Failure, Message: "无法连接湘大自助服务（zz.xtu.edu.cn）");
             if (landed.Value.FinalUrl.Contains("/self", StringComparison.Ordinal) && !landed.Value.FinalUrl.Contains("/cas-sso/", StringComparison.Ordinal))
-                return new SelfServiceResult<bool>(SelfServiceStatus.Success, true);
+            {
+                var verifyLanded = PostSelfApi(PathDevices, "{}");
+                if (verifyLanded is { StatusCode: 200 } && ParseOnlineDevicesResponse(verifyLanded.Body) is not null)
+                    return new SelfServiceResult<bool>(SelfServiceStatus.Success, true);
+            }
 
             croypto = CroyptoRe.Match(landed.Value.Response.Body).Groups[1].Value.Trim();
             execution = FlowkeyRe.Match(landed.Value.Response.Body).Groups[1].Value.Trim();
@@ -250,8 +254,20 @@ public sealed class XtuSelfServiceClient
         if (combined.Contains("密码") || combined.Contains("BadCredentials", StringComparison.OrdinalIgnoreCase) || combined.Contains("AccountNotFound", StringComparison.OrdinalIgnoreCase))
             return new SelfServiceResult<bool>(SelfServiceStatus.CredentialRejected, Message: string.IsNullOrEmpty(failMsg) ? "学号或密码错误，请核对后重试" : failMsg);
 
-        var nextCroypto = CroyptoRe.Match(errHtml).Groups[1].Value.Trim() is { Length: > 0 } nc ? nc : croypto;
-        var nextExec = FlowkeyRe.Match(errHtml).Groups[1].Value.Trim() is { Length: > 0 } ne ? ne : execution;
+        var nextCroypto = CroyptoRe.Match(errHtml).Groups[1].Value.Trim();
+        var nextExec = FlowkeyRe.Match(errHtml).Groups[1].Value.Trim();
+        if (string.IsNullOrEmpty(nextCroypto) || string.IsNullOrEmpty(nextExec))
+        {
+            var fresh = FollowRedirectsGet($"{_baseUrl}{PathSelfIndex}");
+            if (fresh is not null)
+            {
+                finalUrl = fresh.Value.FinalUrl;
+                nextCroypto = CroyptoRe.Match(fresh.Value.Response.Body).Groups[1].Value.Trim();
+                nextExec = FlowkeyRe.Match(fresh.Value.Response.Body).Groups[1].Value.Trim();
+            }
+        }
+        if (string.IsNullOrEmpty(nextCroypto)) nextCroypto = croypto;
+        if (string.IsNullOrEmpty(nextExec)) nextExec = execution;
         var imgBytes = FetchCaptchaImageBytes();
         var hint = combined.Contains("captcha", StringComparison.OrdinalIgnoreCase) || combined.Contains("验证码")
             ? "验证码不正确或已过期，请重新输入"

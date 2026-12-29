@@ -31,10 +31,10 @@ object PortalAllowList {
             val uri = URI(redirectUrl)
             val host = uri.host?.lowercase() ?: return DEFAULT_PORTAL_BASE
             if (host !in ALLOWED_HOSTS) return DEFAULT_PORTAL_BASE
-            val scheme = if (uri.scheme.equals("http", ignoreCase = true) || uri.scheme.equals("https", ignoreCase = true)) {
-                uri.scheme.lowercase()
-            } else {
-                "https"
+            val scheme = when {
+                host == "zz.xtu.edu.cn" -> "https" // network_security_config enforces HTTPS for zz.xtu.edu.cn
+                uri.scheme.equals("http", ignoreCase = true) -> "http"
+                else -> "https"
             }
             val portPart = if (uri.port != -1 && uri.port != 80 && uri.port != 443) ":${uri.port}" else ""
             "$scheme://$host$portPart"

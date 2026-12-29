@@ -604,21 +604,30 @@ public static class GlassDialogs
 
             var (ok, dir, err) = await WindowsUpdateChecker.DownloadAndExtractUpdateAsync(
                 release,
-                (downloaded, total) => win.Dispatcher.Invoke(() =>
+                (downloaded, total) =>
                 {
-                    if (total > 0)
+                    if (ct.IsCancellationRequested) return;
+                    try
                     {
-                        var pct = (int)Math.Clamp(downloaded * 100L / total, 0, 100);
-                        progressBar.IsIndeterminate = false;
-                        progressBar.Value = pct;
-                        txtProgress.Text = $"正在下载 {release.TagName} · {WindowsUpdateChecker.FormatSize(downloaded)} / {WindowsUpdateChecker.FormatSize(total)} ({pct}%)";
+                        win.Dispatcher.BeginInvoke(() =>
+                        {
+                            if (ct.IsCancellationRequested || !win.IsLoaded) return;
+                            if (total > 0)
+                            {
+                                var pct = (int)Math.Clamp(downloaded * 100L / total, 0, 100);
+                                progressBar.IsIndeterminate = false;
+                                progressBar.Value = pct;
+                                txtProgress.Text = $"正在下载 {release.TagName} · {WindowsUpdateChecker.FormatSize(downloaded)} / {WindowsUpdateChecker.FormatSize(total)} ({pct}%)";
+                            }
+                            else
+                            {
+                                progressBar.IsIndeterminate = true;
+                                txtProgress.Text = $"正在下载 {release.TagName} · 已下载 {WindowsUpdateChecker.FormatSize(downloaded)}";
+                            }
+                        });
                     }
-                    else
-                    {
-                        progressBar.IsIndeterminate = true;
-                        txtProgress.Text = $"正在下载 {release.TagName} · 已下载 {WindowsUpdateChecker.FormatSize(downloaded)}";
-                    }
-                }),
+                    catch { }
+                },
                 ct);
 
             if (ct.IsCancellationRequested || !win.IsLoaded) return;

@@ -48,14 +48,18 @@ class PortalWebFallbackActivity : AppCompatActivity() {
         val activeNet = wifi ?: app.networkBinder.findAnyOnlineNetworkForSelfService()
         cm = getSystemService(ConnectivityManager::class.java)
         if (wifi != null) {
-            cm?.bindProcessToNetwork(wifi.network)
-            banner.text = if (wifi.vpnActive) {
-                "已直连校园 Wi-Fi（自动穿透代理）· 自动保持登录态"
+            if (!wifi.vpnActive || !wifi.isValidated) {
+                // Bind to physical wlan0 for unauthenticated captive-portal login or normal Wi-Fi
+                cm?.bindProcessToNetwork(wifi.network)
+                banner.text = "已直连校园 Wi-Fi · 自动保持登录态"
             } else {
-                "已直连校园 Wi-Fi · 自动保持登录态"
+                // Keep system active route when a validated Wi-Fi runs under a non-bypassable VPN
+                banner.text = "已连接湘大校园网 · 自动保持登录态"
             }
         } else if (activeNet != null) {
-            cm?.bindProcessToNetwork(activeNet.network)
+            if (!activeNet.vpnActive) {
+                cm?.bindProcessToNetwork(activeNet.network)
+            }
             banner.text = "当前使用移动网络访问湘大自助服务 · 自动保持登录态"
         } else {
             banner.text = "当前无可用网络，请检查 Wi-Fi 或移动数据"

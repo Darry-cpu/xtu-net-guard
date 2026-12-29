@@ -88,18 +88,42 @@ internal static class WindowsNetworkProfileReader
         void GetCost(out uint pCost);
     }
 
+    private static readonly object CacheLock = new();
+    private static Dictionary<Guid, (string ProfileName, bool IsMetered)>? _cached;
+    private static long _cachedAtTicks;
+    private const long CacheTtlMs = 5_000L;
+
+    public static void InvalidateCache()
+    {
+        lock (CacheLock) { _cached = null; _cachedAtTicks = 0; }
+    }
+
     public static Dictionary<Guid, (string ProfileName, bool IsMetered)> ReadAll()
     {
+        var now = Environment.TickCount64;
+        lock (CacheLock)
+        {
+            if (_cached is not null && now - _cachedAtTicks < CacheTtlMs)
+                return _cached;
+        }
+
         var result = new Dictionary<Guid, (string, bool)>();
+        INetworkListManager? nlm = null;
+        IEnumerable? conns = null;
         try
         {
-            var nlm = (INetworkListManager)new NetworkListManagerClass();
-            foreach (INetworkConnection conn in nlm.GetNetworkConnections())
+            nlm = (INetworkListManager)new NetworkListManagerClass();
+            conns = nlm.GetNetworkConnections();
+            foreach (var raw in conns)
             {
+                INetworkConnection? conn = raw as INetworkConnection;
+                INetwork? net = null;
                 try
                 {
+                    if (conn is null) continue;
                     var adapterId = conn.GetAdapterId();
-                    var name = conn.GetNetwork()?.GetName() ?? "";
+                    net = conn.GetNetwork();
+                    var name = net?.GetName() ?? "";
                     bool metered = false;
                     try
                     {
@@ -114,9 +138,25 @@ internal static class WindowsNetworkProfileReader
                     result[adapterId] = (name.Trim(), metered);
                 }
                 catch { }
+                finally
+                {
+                    if (net is not null && Marshal.IsComObject(net)) try { Marshal.ReleaseComObject(net); } catch { }
+                    if (conn is not null && Marshal.IsComObject(conn)) try { Marshal.ReleaseComObject(conn); } catch { }
+                }
             }
         }
         catch { }
+        finally
+        {
+            if (conns is not null && Marshal.IsComObject(conns)) try { Marshal.ReleaseComObject(conns); } catch { }
+            if (nlm is not null && Marshal.IsComObject(nlm)) try { Marshal.ReleaseComObject(nlm); } catch { }
+        }
+
+        lock (CacheLock)
+        {
+            _cached = result;
+            _cachedAtTicks = Environment.TickCount64;
+        }
         return result;
     }
 }
@@ -416,12 +456,15 @@ public sealed class DirectHttpTransport : IHttpTransport, IDisposable
 
     /// <summary>
     /// Finds the active physical NIC (Ethernet or Wi-Fi), strictly ignoring virtual/TUN/VPN/VM/zero-MAC adapters,
-    /// and attaches its Windows Network List Manager profile name (SSID) and metered status.
+    /// and optionally attaches its Windows Network List Manager profile name (SSID) and metered status.
+    /// Pass <paramref name="includeProfileMetadata"/> = false on high-frequency UI traffic ticks to avoid COM RPCs.
     /// </summary>
-    public static PhysicalNicInfo? DetectActivePhysicalNic()
+    public static PhysicalNicInfo? DetectActivePhysicalNic(bool includeProfileMetadata = true)
     {
         bool vpnOrProxy = IsSystemProxyEnabled();
-        var profiles = WindowsNetworkProfileReader.ReadAll();
+        var profiles = includeProfileMetadata
+            ? WindowsNetworkProfileReader.ReadAll()
+            : new Dictionary<Guid, (string ProfileName, bool IsMetered)>();
         var candidates = new List<(NetworkInterface Nic, PhysicalNicInfo Info, int Score)>();
 
         foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())

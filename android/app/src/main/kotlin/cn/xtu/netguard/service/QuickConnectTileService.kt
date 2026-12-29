@@ -7,40 +7,51 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import cn.xtu.netguard.XtuNetGuardApp
 import cn.xtu.netguard.core.model.HandoverTrigger
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Android Quick Settings Tile for one-tap campus Wi-Fi recovery (also breaks cooldown).
+ * Launches connect() on process-wide [XtuNetGuardApp.applicationScope] so closing the
+ * Quick Settings shade never cancels an in-flight 30s multi-device handover.
  */
 class QuickConnectTileService : TileService() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val app get() = application as XtuNetGuardApp
+
+    @Volatile
+    private var listening: Boolean = false
 
     override fun onStartListening() {
         super.onStartListening()
+        listening = true
         updateTileFromSnapshot(app.coordinator.snapshot.value)
+    }
+
+    override fun onStopListening() {
+        listening = false
+        super.onStopListening()
     }
 
     override fun onClick() {
         super.onClick()
-        qsTile?.apply {
-            state = Tile.STATE_ACTIVE
-            label = "连接中..."
-            updateTile()
+        runCatching {
+            qsTile?.apply {
+                state = Tile.STATE_ACTIVE
+                label = "连接中..."
+                updateTile()
+            }
         }
-        scope.launch {
-            val (snap, _) = app.coordinator.connect(HandoverTrigger.USER_MANUAL)
-            updateTileFromSnapshot(snap)
+        app.applicationScope.launch {
+            val (snap, _) = runCatching {
+                app.coordinator.connect(HandoverTrigger.USER_MANUAL)
+            }.getOrNull() ?: return@launch
+            if (listening) {
+                withContext(Dispatchers.Main.immediate) {
+                    runCatching { updateTileFromSnapshot(snap) }
+                }
+            }
         }
-    }
-
-    override fun onDestroy() {
-        scope.cancel()
-        super.onDestroy()
     }
 
     private fun updateTileFromSnapshot(snap: GuardSnapshot) {

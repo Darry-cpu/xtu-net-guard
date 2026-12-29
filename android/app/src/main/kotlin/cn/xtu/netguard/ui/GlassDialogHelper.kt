@@ -1,5 +1,6 @@
 package cn.xtu.netguard.ui
 
+import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.graphics.Color
@@ -26,6 +27,11 @@ import java.io.File
  * Miuix / Liquid-Glass style rounded modal dialog replacing default square AlertDialogs.
  */
 object GlassDialogHelper {
+    private fun isContextAlive(context: Context): Boolean {
+        val act = context as? Activity ?: return true
+        return !act.isFinishing && !act.isDestroyed
+    }
+
     fun showConfirm(
         context: Context,
         title: String,
@@ -36,6 +42,7 @@ object GlassDialogHelper {
         onConfirm: () -> Unit,
         onCancel: (() -> Unit)? = null,
     ) {
+        if (!isContextAlive(context)) return
         val dialog = Dialog(context)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val view = LayoutInflater.from(context).inflate(R.layout.dialog_glass_confirm, null)
@@ -79,6 +86,7 @@ object GlassDialogHelper {
         onSubmit: (String) -> Unit,
         onCancel: (() -> Unit)? = null,
     ) {
+        if (!isContextAlive(context)) return
         val dialog = Dialog(context)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val view = LayoutInflater.from(context).inflate(R.layout.dialog_glass_captcha, null)
@@ -127,6 +135,7 @@ object GlassDialogHelper {
         onPickDevice: (cn.xtu.netguard.core.model.OnlineDevice) -> Unit,
         onCancel: (() -> Unit)? = null,
     ) {
+        if (!isContextAlive(context)) return
         val dialog = Dialog(context)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val view = LayoutInflater.from(context).inflate(R.layout.dialog_glass_device_picker, null)
@@ -246,6 +255,7 @@ object GlassDialogHelper {
         context: Context,
         onFinished: () -> Unit = {},
     ) {
+        if (!isContextAlive(context)) return
         data class GuideStep(val iconRes: Int, val title: String, val body: String)
         val steps = listOf(
             GuideStep(
@@ -368,6 +378,7 @@ object GlassDialogHelper {
         release: cn.xtu.netguard.core.update.AppReleaseInfo,
         onIgnoreVersion: () -> Unit,
     ) {
+        if (!isContextAlive(context)) return
         val dialog = Dialog(context)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val view = LayoutInflater.from(context).inflate(R.layout.dialog_glass_update, null)

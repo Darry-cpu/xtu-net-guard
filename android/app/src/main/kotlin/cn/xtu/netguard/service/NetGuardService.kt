@@ -7,13 +7,16 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import cn.xtu.netguard.R
 import cn.xtu.netguard.XtuNetGuardApp
@@ -80,12 +83,25 @@ class NetGuardService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        startForeground(NOTIF_ID, buildNotification(app.settings.lastStatusTitle, app.settings.lastStatusDetail))
+        val notif = buildNotification(app.settings.lastStatusTitle, app.settings.lastStatusDetail)
+        val fgStarted = runCatching {
+            val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            } else {
+                0
+            }
+            ServiceCompat.startForeground(this, NOTIF_ID, notif, fgsType)
+            true
+        }.getOrDefault(false)
+        if (!fgStarted) {
+            stopSelf()
+            return
+        }
         registerMonitors()
         scope.launch {
             app.coordinator.snapshot.collect { snap ->
                 val nm = getSystemService(android.app.NotificationManager::class.java)
-                nm?.notify(NOTIF_ID, buildNotification(snap.title, snap.detail))
+                runCatching { nm?.notify(NOTIF_ID, buildNotification(snap.title, snap.detail)) }
             }
         }
         if (isScreenOn()) {

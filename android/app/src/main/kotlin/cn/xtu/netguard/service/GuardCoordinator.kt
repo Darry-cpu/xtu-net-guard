@@ -597,14 +597,13 @@ class GuardCoordinator(
             // On XTU Ruijie, a 3rd login may FIFO-evict the oldest device (often your Protected PC!).
             // So BEFORE calling portal login, check live online devices via native Self-Service API
             // and kick the NON-protected mobile device first!
-            val selfClient = buildSelfServiceClient(transport)
+            val selfClient = buildSelfServiceClient(createSelfServiceTransport(wifi))
             val preFlightResult = runPreFlightHandoverCheck(
                 trigger = trigger,
                 portal = portal,
                 transport = transport,
                 selfClient = selfClient,
-                wifiIp = wifi.ipv4,
-                isMetered = wifi.isMetered,
+                wifi = wifi,
                 qs = qs,
                 portalBase = portalBase,
                 serviceOverride = serviceOverride,
@@ -636,7 +635,7 @@ class GuardCoordinator(
             when {
                 loginRes.outcome == LoginOutcome.SUCCESS || loginRes.outcome == LoginOutcome.ALREADY_ONLINE -> {
                     loginRes.sessionId?.let { settings.lastSessionId = it }
-                    val snap = verifyOnlineAfterLogin(portal, wifi.ipv4, wifi.isMetered, creds.studentId, creds.password)
+                    val snap = verifyOnlineAfterLogin(portal, wifi, creds.studentId, creds.password)
                     if (snap.uiState == GuardUiState.ONLINE) {
                         schedulePostLoginMobileHygiene(creds.studentId, creds.password)
                     }
@@ -653,8 +652,7 @@ class GuardCoordinator(
                         portal = portal,
                         transport = transport,
                         selfClient = selfClient,
-                        wifiIp = wifi.ipv4,
-                        isMetered = wifi.isMetered,
+                        wifi = wifi,
                         qs = qs,
                         portalBase = portalBase,
                         serviceOverride = serviceOverride,
@@ -703,9 +701,9 @@ class GuardCoordinator(
             val jar = PortalCookieJar()
             val transport = HttpUrlConnectionTransport(wifi.network)
             val portal = PortalClient(transport, jar)
-            val selfClient = buildSelfServiceClient(transport)
+            val selfClient = buildSelfServiceClient(createSelfServiceTransport(wifi))
 
-            val probe = portal.probe(wifiIpv4 = wifi.ipv4, isMetered = wifi.isMetered, verifyCampusIfOnline = true)
+            val (probe, _) = probeWithVpnFallback(wifi, jar)
             if (probe.status == ProbeStatus.XTU_ONLINE) {
                 return@withLock publish(GuardUiState.ONLINE, "湘大校园网已连通", "外网探测通过")
             }
@@ -722,8 +720,7 @@ class GuardCoordinator(
                 portal = portal,
                 transport = transport,
                 selfClient = selfClient,
-                wifiIp = wifi.ipv4,
-                isMetered = wifi.isMetered,
+                wifi = wifi,
                 qs = qs,
                 portalBase = portalBase,
                 serviceOverride = serviceOverride,
@@ -742,8 +739,7 @@ class GuardCoordinator(
         portal: PortalClient,
         transport: HttpUrlConnectionTransport,
         selfClient: XtuSelfServiceClient,
-        wifiIp: String,
-        isMetered: Boolean,
+        wifi: WifiBinding,
         qs: String,
         portalBase: String,
         serviceOverride: String?,
@@ -784,7 +780,7 @@ class GuardCoordinator(
                 password = password,
                 queryString = qs,
                 service = serviceOverride,
-                localIp = wifiIp,
+                localIp = wifi.ipv4,
                 overrideBase = portalBase,
             )
             settings.appendMaskedLog(
@@ -794,7 +790,7 @@ class GuardCoordinator(
             )
             if (loginRes.outcome == LoginOutcome.SUCCESS || loginRes.outcome == LoginOutcome.ALREADY_ONLINE) {
                 loginRes.sessionId?.let { settings.lastSessionId = it }
-                val snap = verifyOnlineAfterLogin(portal, wifiIp, isMetered, studentId, password)
+                val snap = verifyOnlineAfterLogin(portal, wifi, studentId, password)
                 if (snap.uiState == GuardUiState.ONLINE) {
                     schedulePostLoginMobileHygiene(studentId, password)
                 }
@@ -821,8 +817,7 @@ class GuardCoordinator(
         portal: PortalClient,
         transport: HttpUrlConnectionTransport,
         selfClient: XtuSelfServiceClient,
-        wifiIp: String,
-        isMetered: Boolean,
+        wifi: WifiBinding,
         qs: String,
         portalBase: String,
         serviceOverride: String?,
@@ -864,7 +859,7 @@ class GuardCoordinator(
             trigger = trigger,
             mode = settings.handoverMode,
             nowEpochSec = System.currentTimeMillis() / 1000L,
-            selfIp = wifiIp,
+            selfIp = wifi.ipv4,
             selfMac = PortalClient.extractQueryParam(qs, "mac"),
             protectedMacs = protectedMacs,
             preemptibleRules = settings.getPreemptibleRules(),
@@ -884,8 +879,7 @@ class GuardCoordinator(
                     portal = portal,
                     transport = transport,
                     selfClient = selfClient,
-                    wifiIp = wifiIp,
-                    isMetered = isMetered,
+                    wifi = wifi,
                     qs = qs,
                     portalBase = portalBase,
                     serviceOverride = serviceOverride,
@@ -928,8 +922,7 @@ class GuardCoordinator(
         portal: PortalClient,
         transport: HttpUrlConnectionTransport,
         selfClient: XtuSelfServiceClient,
-        wifiIp: String,
-        isMetered: Boolean,
+        wifi: WifiBinding,
         qs: String,
         portalBase: String,
         serviceOverride: String?,
@@ -960,7 +953,7 @@ class GuardCoordinator(
             trigger = trigger,
             mode = settings.handoverMode,
             nowEpochSec = System.currentTimeMillis() / 1000L,
-            selfIp = wifiIp,
+            selfIp = wifi.ipv4,
             selfMac = PortalClient.extractQueryParam(qs, "mac"),
             protectedMacs = settings.getProtectedMacs(),
             preemptibleRules = settings.getPreemptibleRules(),
@@ -999,8 +992,7 @@ class GuardCoordinator(
                     portal = portal,
                     transport = transport,
                     selfClient = selfClient,
-                    wifiIp = wifiIp,
-                    isMetered = isMetered,
+                    wifi = wifi,
                     qs = qs,
                     portalBase = portalBase,
                     serviceOverride = serviceOverride,
@@ -1014,8 +1006,7 @@ class GuardCoordinator(
 
     private suspend fun verifyOnlineAfterLogin(
         portal: PortalClient,
-        wifiIpv4: String,
-        isMetered: Boolean,
+        wifi: WifiBinding,
         studentId: String,
         password: String,
     ): GuardSnapshot {
@@ -1023,7 +1014,14 @@ class GuardCoordinator(
         var lastDetail = ""
         for (waitMs in waitScheduleMs) {
             delay(waitMs)
-            val verify = portal.probe(wifiIpv4 = wifiIpv4, isMetered = isMetered, verifyCampusIfOnline = true)
+            val verify = portal.probe(
+                wifiIpv4 = wifi.ipv4,
+                isMetered = wifi.isMetered,
+                verifyCampusIfOnline = true,
+                prefixLength = wifi.prefixLength,
+                gatewayIpv4 = wifi.gatewayIpv4,
+                dnsServers = wifi.dnsServers,
+            )
             if (verify.status == ProbeStatus.XTU_ONLINE) {
                 settings.appendMaskedLog("认证成功并通过外网校验", studentId, password)
                 return publish(GuardUiState.ONLINE, "湘大校园网已连通", "认证成功，外网畅通")

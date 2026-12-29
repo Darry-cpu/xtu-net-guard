@@ -8,6 +8,7 @@ namespace XtuNetGuard.App;
 public partial class App : System.Windows.Application
 {
     private Mutex? _singleInstanceMutex;
+    private bool _ownsMutex;
 
     public DpapiSecureStore SecureStore { get; private set; } = null!;
     public SettingsStore Settings { get; private set; } = null!;
@@ -19,6 +20,7 @@ public partial class App : System.Windows.Application
         base.OnStartup(e);
 
         _singleInstanceMutex = new Mutex(true, "XtuNetGuard_Windows_SingleInstance_v1", out var isNew);
+        _ownsMutex = isNew;
         if (!isNew)
         {
             System.Windows.MessageBox.Show("XTU Net Guard 已在后台运行，请点击右下角系统托盘图标打开。", "XTU Net Guard", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -47,7 +49,11 @@ public partial class App : System.Windows.Application
     protected override void OnExit(ExitEventArgs e)
     {
         Coordinator?.Dispose();
-        _singleInstanceMutex?.ReleaseMutex();
+        if (_ownsMutex)
+        {
+            try { _singleInstanceMutex?.ReleaseMutex(); } catch { }
+            _ownsMutex = false;
+        }
         _singleInstanceMutex?.Dispose();
         base.OnExit(e);
     }

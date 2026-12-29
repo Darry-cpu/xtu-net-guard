@@ -17,6 +17,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 
 enum class ApkInstallOutcome {
     LAUNCHED_INSTALLER,
@@ -50,6 +51,10 @@ object AppUpdateChecker {
         if (now - lastAutoCheckInProcessMs < SESSION_CHECK_THROTTLE_MS) return false
         lastAutoCheckInProcessMs = now
         return true
+    }
+
+    fun resetStartupCheckThrottle() {
+        lastAutoCheckInProcessMs = 0L
     }
 
     suspend fun checkLatestRelease(context: Context): UpdateCheckResult = withContext(Dispatchers.IO) {
@@ -228,8 +233,8 @@ object AppUpdateChecker {
     }
 
     fun formatSize(bytes: Long): String {
-        if (bytes >= 1024L * 1024L) return String.format("%.2f MB", bytes / (1024.0 * 1024.0))
-        if (bytes >= 1024L) return String.format("%.0f KB", bytes / 1024.0)
+        if (bytes >= 1024L * 1024L) return String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
+        if (bytes >= 1024L) return String.format(Locale.US, "%.0f KB", bytes / 1024.0)
         return "$bytes B"
     }
 

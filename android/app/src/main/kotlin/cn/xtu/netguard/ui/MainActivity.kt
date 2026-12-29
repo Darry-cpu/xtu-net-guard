@@ -156,6 +156,8 @@ class MainActivity : AppCompatActivity() {
                 }
             } else if (res is UpdateCheckResult.UpToDate) {
                 app.settings.lastUpdateCheckMs = System.currentTimeMillis()
+            } else if (res is UpdateCheckResult.Error) {
+                AppUpdateChecker.resetStartupCheckThrottle()
             }
         }
     }

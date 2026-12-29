@@ -44,7 +44,8 @@ public sealed class WindowsGuardCoordinator : IDisposable
 
     private readonly System.Threading.Timer _bgTimer;
     private int _bgTickCount;
-    private bool _disposed;
+    private int _networkChangeGen;
+    private volatile bool _disposed;
 
     public GuardSnapshot CurrentSnapshot { get; private set; }
     public List<OnlineDevice> OnlineDevices { get; private set; } = new();
@@ -85,12 +86,21 @@ public sealed class WindowsGuardCoordinator : IDisposable
 
     private void OnNetworkAddressChanged(object? sender, EventArgs e)
     {
+        if (_disposed) return;
+        WindowsNetworkProfileReader.InvalidateCache();
+        var gen = Interlocked.Increment(ref _networkChangeGen);
         _ = Task.Run(async () =>
         {
             await Task.Delay(1500);
-            var snap = await ProbeOnlyAsync();
-            if (snap.UiState == GuardUiState.PORTAL_REQUIRED && _secure.LoadCredentials() is not null)
-                await ConnectAsync(HandoverTrigger.FOREGROUND_SCREEN_ON);
+            // Debounce rapid DHCP/adapter bursts so we only probe once after network settles
+            if (_disposed || Volatile.Read(ref _networkChangeGen) != gen) return;
+            try
+            {
+                var snap = await ProbeOnlyAsync();
+                if (!_disposed && snap.UiState == GuardUiState.PORTAL_REQUIRED && _secure.LoadCredentials() is not null)
+                    await ConnectAsync(HandoverTrigger.FOREGROUND_SCREEN_ON);
+            }
+            catch { }
         });
     }
 
@@ -191,9 +201,11 @@ public sealed class WindowsGuardCoordinator : IDisposable
 
     public async Task<GuardSnapshot> ProbeOnlyAsync()
     {
-        await _mutex.WaitAsync();
+        if (_disposed) return CurrentSnapshot;
+        try { await _mutex.WaitAsync(); } catch (ObjectDisposedException) { return CurrentSnapshot; }
         try
         {
+            if (_disposed) return CurrentSnapshot;
             return await Task.Run(() =>
             {
                 var nic = DirectHttpTransport.DetectActivePhysicalNic();
@@ -349,9 +361,11 @@ public sealed class WindowsGuardCoordinator : IDisposable
     public async Task<ConnectOutcome> ConnectAsync(
         HandoverTrigger trigger, string captchaCode = "", CasCaptchaChallenge? pending = null)
     {
-        await _mutex.WaitAsync();
+        if (_disposed) return new ConnectOutcome(CurrentSnapshot);
+        try { await _mutex.WaitAsync(); } catch (ObjectDisposedException) { return new ConnectOutcome(CurrentSnapshot); }
         try
         {
+            if (_disposed) return new ConnectOutcome(CurrentSnapshot);
             var creds = _secure.LoadCredentials();
             if (creds is null)
             {

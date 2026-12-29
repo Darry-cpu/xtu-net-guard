@@ -47,6 +47,16 @@ public partial class MainWindow : Window
         _uiTimer.Tick += (_, _) => RefreshLiveTraffic();
         _uiTimer.Start();
 
+        if (startMinimized)
+        {
+            // Loaded never fires when starting hidden in tray (--minimized): still run initial probe & update check!
+            _ = Task.Run(async () =>
+            {
+                await _app.Coordinator.ProbeOnlyAsync();
+                await RunStartupUpdateCheckAsync(startMinimized: true);
+            });
+        }
+
         Loaded += async (_, _) =>
         {
             RefreshDashboardMeta();
@@ -60,7 +70,10 @@ public partial class MainWindow : Window
                 GlassDialogs.ShowOnboardingGuide(this);
                 _app.Settings.Update(s => s.OnboardingCompleted = true);
             }
-            _ = RunStartupUpdateCheckAsync(startMinimized);
+            if (!startMinimized)
+            {
+                _ = RunStartupUpdateCheckAsync(startMinimized: false);
+            }
         };
     }
 
@@ -282,7 +295,8 @@ public partial class MainWindow : Window
     private void RefreshLiveTraffic()
     {
         var isOnline = _app.Coordinator.CurrentSnapshot.UiState == GuardUiState.ONLINE;
-        var nic = DirectHttpTransport.DetectActivePhysicalNic();
+        // Skip COM NetworkListManager lookup on 2s UI tick; only NIC byte counters are needed here!
+        var nic = DirectHttpTransport.DetectActivePhysicalNic(includeProfileMetadata: false);
         var snap = _app.MonthlyTraffic.SampleAndAccumulate(isOnline, nic);
 
         TxtTrafficMonth.Text = MonthlyTrafficStore.FormatMonthLabel(snap.MonthKey);
@@ -517,7 +531,7 @@ public partial class MainWindow : Window
                 }
                 try { await Task.Delay(1000, ct); } catch { return; }
             }
-            Dispatcher.Invoke(() => _ = RefreshOnlineDevicesAsync());
+            _ = Dispatcher.BeginInvoke(() => { _ = RefreshOnlineDevicesAsync(); });
         }, ct);
     }
 
@@ -723,17 +737,37 @@ public partial class MainWindow : Window
         RefreshDashboardMeta();
     }
 
+    private static bool TrySetClipboardText(string text)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            try
+            {
+                System.Windows.Clipboard.SetDataObject(text, true);
+                return true;
+            }
+            catch
+            {
+                Thread.Sleep(60);
+            }
+        }
+        return false;
+    }
+
     private void BtnCopySync_Click(object sender, RoutedEventArgs e)
     {
         var s = _app.Settings.Current;
         var code = ConfigSyncCodec.Encode(new SyncPayload(s.HandoverMode, s.ProtectedMacs, s.PreemptibleRules));
-        System.Windows.Clipboard.SetText(code);
-        GlassDialogs.ShowConfirm(this, "已复制同步口令", "同步口令（不含密码）已复制到剪贴板，可在安卓版 XTU Net Guard 中粘贴导入。", "好的", "关闭");
+        if (TrySetClipboardText(code))
+            GlassDialogs.ShowConfirm(this, "已复制同步口令", "同步口令（不含密码）已复制到剪贴板，可在安卓版 XTU Net Guard 中粘贴导入。", "好的", "关闭");
+        else
+            GlassDialogs.ShowConfirm(this, "剪贴板暂被占用", "请稍后再试一次复制同步口令。", "知道了", "关闭");
     }
 
     private void BtnImportSync_Click(object sender, RoutedEventArgs e)
     {
-        var text = System.Windows.Clipboard.ContainsText() ? System.Windows.Clipboard.GetText() : "";
+        var text = "";
+        try { text = System.Windows.Clipboard.ContainsText() ? System.Windows.Clipboard.GetText() : ""; } catch { }
         var payload = ConfigSyncCodec.Decode(text);
         if (payload is null)
         {
@@ -757,7 +791,9 @@ public partial class MainWindow : Window
     private void BtnCopyDiag_Click(object sender, RoutedEventArgs e)
     {
         var creds = _app.SecureStore.LoadCredentials();
-        System.Windows.Clipboard.SetText(_app.Settings.BuildDiagnosticBundle(creds?.StudentId));
-        GlassDialogs.ShowConfirm(this, "已复制脱敏诊断报告", "已隐藏学号、密码、内网 IP 与 MAC 地址，可直接用于排查反馈。", "好的", "关闭");
+        if (TrySetClipboardText(_app.Settings.BuildDiagnosticBundle(creds?.StudentId)))
+            GlassDialogs.ShowConfirm(this, "已复制脱敏诊断报告", "已隐藏学号、密码、内网 IP 与 MAC 地址，可直接用于排查反馈。", "好的", "关闭");
+        else
+            GlassDialogs.ShowConfirm(this, "剪贴板暂被占用", "请稍后再试一次复制诊断报告。", "知道了", "关闭");
     }
 }

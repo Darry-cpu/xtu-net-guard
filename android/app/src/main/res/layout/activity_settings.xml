@@ -219,6 +219,30 @@
                     android:layout_height="1dp"
                     android:background="@color/xtu_stroke" />
 
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/swHapticFeedback"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="8dp"
+                    android:text="点击触感反馈"
+                    android:textColor="@color/xtu_text_primary"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:text="为按钮、底部悬浮栏、开关与弹窗提供线性马达细腻振感"
+                    android:textColor="@color/xtu_text_muted"
+                    android:textSize="12sp" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/xtu_stroke" />
+
                 <LinearLayout
                     android:id="@+id/rowKeepAliveGuide"
                     android:layout_width="match_parent"

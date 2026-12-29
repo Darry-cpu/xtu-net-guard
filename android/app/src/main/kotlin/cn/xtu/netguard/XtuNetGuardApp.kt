@@ -31,6 +31,7 @@ class XtuNetGuardApp : Application() {
         createNotificationChannels()
         secureStore = SecureStore(this)
         settings = SettingsRepository(this)
+        cn.xtu.netguard.ui.HapticHelper.enabled = settings.hapticFeedbackEnabled
         monthlyTraffic = MonthlyTrafficStore(this)
         networkBinder = NetworkBinder(this)
         coordinator = GuardCoordinator(this, secureStore, settings, monthlyTraffic, networkBinder)

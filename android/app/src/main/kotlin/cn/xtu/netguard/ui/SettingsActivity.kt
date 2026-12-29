@@ -34,6 +34,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var etPassword: TextInputEditText
     private lateinit var swScreenOnHeartbeat: MaterialSwitch
     private lateinit var swPersistentNotif: MaterialSwitch
+    private lateinit var swHapticFeedback: MaterialSwitch
     private lateinit var swProtectLongestOnline: MaterialSwitch
     private lateinit var swAutoDisableMobileMab: MaterialSwitch
     private lateinit var swAutoCloseWifiOnSelfKick: MaterialSwitch
@@ -51,6 +52,7 @@ class SettingsActivity : AppCompatActivity() {
         etPassword = findViewById(R.id.etPassword)
         swScreenOnHeartbeat = findViewById(R.id.swScreenOnHeartbeat)
         swPersistentNotif = findViewById(R.id.swPersistentNotif)
+        swHapticFeedback = findViewById(R.id.swHapticFeedback)
         swProtectLongestOnline = findViewById(R.id.swProtectLongestOnline)
         swAutoDisableMobileMab = findViewById(R.id.swAutoDisableMobileMab)
         swAutoCloseWifiOnSelfKick = findViewById(R.id.swAutoCloseWifiOnSelfKick)
@@ -60,7 +62,10 @@ class SettingsActivity : AppCompatActivity() {
         etServiceOverride = findViewById(R.id.etServiceOverride)
         tvAdvancedLogs = findViewById(R.id.tvAdvancedLogs)
 
-        findViewById<ImageButton>(R.id.btnBack).setOnClickListener { finish() }
+        findViewById<ImageButton>(R.id.btnBack).setOnClickListener {
+            HapticHelper.tick(it)
+            finish()
+        }
 
         loadValues()
         bindActions()
@@ -74,6 +79,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         swScreenOnHeartbeat.isChecked = app.settings.screenOnHeartbeatEnabled
         swPersistentNotif.isChecked = app.settings.persistentNotificationEnabled
+        swHapticFeedback.isChecked = app.settings.hapticFeedbackEnabled
         swProtectLongestOnline.isChecked = app.settings.protectLongestOnlineEnabled
         swAutoDisableMobileMab.isChecked = app.settings.autoDisableMobileMab
         swAutoCloseWifiOnSelfKick.isChecked = app.settings.autoCloseWifiAfterSelfKick
@@ -86,9 +92,11 @@ class SettingsActivity : AppCompatActivity() {
             val user = etStudentId.text?.toString()?.trim().orEmpty()
             val pwd = etPassword.text?.toString().orEmpty()
             if (user.isBlank() || pwd.isEmpty()) {
+                HapticHelper.reject(it)
                 Toast.makeText(this, "请填写学号和密码", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
+            HapticHelper.confirm(it)
             app.secureStore.saveCredentials(user, pwd)
             app.secureStore.clearSelfSessionCookies()
             app.settings.appendMaskedLog("已在设置页加密保存校园网账号", user, pwd)
@@ -96,11 +104,13 @@ class SettingsActivity : AppCompatActivity() {
             refreshLogs()
         }
 
-        swScreenOnHeartbeat.setOnCheckedChangeListener { _, isChecked ->
+        swScreenOnHeartbeat.setOnCheckedChangeListener { v, isChecked ->
+            HapticHelper.toggle(v, isChecked)
             app.settings.screenOnHeartbeatEnabled = isChecked
         }
 
-        swPersistentNotif.setOnCheckedChangeListener { _, isChecked ->
+        swPersistentNotif.setOnCheckedChangeListener { v, isChecked ->
+            HapticHelper.toggle(v, isChecked)
             app.settings.persistentNotificationEnabled = isChecked
             if (isChecked) {
                 NetGuardService.start(this)
@@ -110,19 +120,31 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
 
-        swProtectLongestOnline.setOnCheckedChangeListener { _, isChecked ->
+        swHapticFeedback.setOnCheckedChangeListener { v, isChecked ->
+            app.settings.hapticFeedbackEnabled = isChecked
+            HapticHelper.enabled = isChecked
+            if (isChecked) {
+                HapticHelper.toggle(v, true)
+            }
+        }
+
+        swProtectLongestOnline.setOnCheckedChangeListener { v, isChecked ->
+            HapticHelper.toggle(v, isChecked)
             app.settings.protectLongestOnlineEnabled = isChecked
         }
 
-        swAutoDisableMobileMab.setOnCheckedChangeListener { _, isChecked ->
+        swAutoDisableMobileMab.setOnCheckedChangeListener { v, isChecked ->
+            HapticHelper.toggle(v, isChecked)
             app.settings.autoDisableMobileMab = isChecked
         }
 
-        swAutoCloseWifiOnSelfKick.setOnCheckedChangeListener { _, isChecked ->
+        swAutoCloseWifiOnSelfKick.setOnCheckedChangeListener { v, isChecked ->
+            HapticHelper.toggle(v, isChecked)
             app.settings.autoCloseWifiAfterSelfKick = isChecked
         }
 
         findViewById<MaterialButton>(R.id.btnCopySyncCode).setOnClickListener {
+            HapticHelper.confirm(it)
             val code = ConfigSyncCodec.encode(
                 SyncPayload(
                     mode = app.settings.handoverMode,
@@ -140,9 +162,11 @@ class SettingsActivity : AppCompatActivity() {
             val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
             val payload = ConfigSyncCodec.decode(clipText)
             if (payload == null) {
+                HapticHelper.reject(it)
                 Toast.makeText(this, "剪贴板里没找到有效同步口令", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
+            HapticHelper.click(it)
             val modeLabel = if (payload.mode == HandoverMode.PERSONAL_SEAMLESS) "智能无感切换" else "安全确认模式"
             GlassDialogHelper.showConfirm(
                 context = this,
@@ -153,13 +177,14 @@ class SettingsActivity : AppCompatActivity() {
                 onConfirm = {
                     app.settings.handoverMode = payload.mode
                     app.settings.clearProtectedMacs()
-                    payload.protectedMacs.forEach { app.settings.addProtectedMac(it) }
+                    payload.protectedMacs.forEach { mac -> app.settings.addProtectedMac(mac) }
                     Toast.makeText(this, "多端配置同步成功", Toast.LENGTH_SHORT).show()
                 },
             )
         }
 
         findViewById<View>(R.id.rowOpenSelfServiceWeb).setOnClickListener {
+            HapticHelper.click(it)
             startActivity(
                 Intent(this, PortalWebFallbackActivity::class.java)
                     .putExtra(PortalWebFallbackActivity.EXTRA_URL, PortalAllowList.SELF_SERVICE_URL)
@@ -167,10 +192,12 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         findViewById<View>(R.id.rowKeepAliveGuide).setOnClickListener {
+            HapticHelper.click(it)
             startActivity(Intent(this, KeepAliveGuideActivity::class.java))
         }
 
         findViewById<View>(R.id.rowOnboardingGuide).setOnClickListener {
+            HapticHelper.click(it)
             GlassDialogHelper.showOnboardingGuide(this) {
                 app.settings.onboardingCompleted = true
             }
@@ -178,12 +205,14 @@ class SettingsActivity : AppCompatActivity() {
 
         val tvVersionSub = findViewById<TextView>(R.id.tvAppVersionSub)
         val installedVer = AppUpdateChecker.getInstalledVersionName(this)
-        tvVersionSub.text = "当前版本 v$installedVer · 点击检查 GitHub 新版本"
-        findViewById<View>(R.id.rowCheckUpdate).setOnClickListener {
-            tvVersionSub.text = "正在检查 GitHub 最新版本..."
+        tvVersionSub.text = "当前版本 v$installedVer · 点击检查新版本"
+        findViewById<View>(R.id.rowCheckUpdate).setOnClickListener { rowView ->
+            HapticHelper.click(rowView)
+            tvVersionSub.text = "正在检查最新版本..."
             lifecycleScope.launch {
                 when (val res = AppUpdateChecker.checkLatestRelease(this@SettingsActivity)) {
                     is UpdateCheckResult.UpdateAvailable -> {
+                        HapticHelper.confirm(rowView)
                         app.settings.lastUpdateCheckMs = System.currentTimeMillis()
                         tvVersionSub.text = "发现新版本 ${res.release.tagName}（当前 v$installedVer）"
                         GlassDialogHelper.showUpdateAvailable(
@@ -195,11 +224,13 @@ class SettingsActivity : AppCompatActivity() {
                         )
                     }
                     is UpdateCheckResult.UpToDate -> {
+                        HapticHelper.tick(rowView)
                         app.settings.lastUpdateCheckMs = System.currentTimeMillis()
                         tvVersionSub.text = "当前已是最新版本 (v$installedVer)"
                         Toast.makeText(this@SettingsActivity, "当前已是最新版本 (v$installedVer)", Toast.LENGTH_SHORT).show()
                     }
                     is UpdateCheckResult.Error -> {
+                        HapticHelper.reject(rowView)
                         tvVersionSub.text = "当前版本 v$installedVer · 点击重试检查更新"
                         Toast.makeText(this@SettingsActivity, res.message, Toast.LENGTH_SHORT).show()
                     }
@@ -208,6 +239,7 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         findViewById<MaterialButton>(R.id.btnPinWidget).setOnClickListener {
+            HapticHelper.primaryAction(it)
             val awm = AppWidgetManager.getInstance(this)
             val provider = ComponentName(this, StatusWidgetProvider::class.java)
             if (awm.isRequestPinAppWidgetSupported) {
@@ -223,6 +255,7 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         findViewById<View>(R.id.rowToggleAdvanced).setOnClickListener {
+            HapticHelper.tick(it)
             val expand = panelAdvanced.visibility != View.VISIBLE
             panelAdvanced.visibility = if (expand) View.VISIBLE else View.GONE
             tvAdvancedArrow.text = if (expand) "收起 ▴" else "展开 ▾"
@@ -230,11 +263,13 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         findViewById<MaterialButton>(R.id.btnSaveAdvanced).setOnClickListener {
+            HapticHelper.confirm(it)
             app.settings.serviceOverride = etServiceOverride.text?.toString().orEmpty()
             Toast.makeText(this, "高级选项已保存", Toast.LENGTH_SHORT).show()
         }
 
         findViewById<MaterialButton>(R.id.btnCopyDiag).setOnClickListener {
+            HapticHelper.confirm(it)
             val creds = app.secureStore.loadCredentials()
             val bundle = app.settings.buildDiagnosticBundle(creds?.studentId)
             val cm = getSystemService(ClipboardManager::class.java)

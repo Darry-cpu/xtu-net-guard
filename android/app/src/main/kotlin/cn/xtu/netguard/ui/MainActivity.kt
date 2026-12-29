@@ -72,6 +72,7 @@ class MainActivity : AppCompatActivity() {
     private var dockActiveColor: Int = 0
     private var dockIdleColor: Int = 0
     private var currentTab: Int = TAB_HOME
+    private var pagerReadyForHaptics: Boolean = false
 
     // Home Tab Views
     private lateinit var orbContainer: View
@@ -121,7 +122,10 @@ class MainActivity : AppCompatActivity() {
 
         val initialTab = intent?.getIntExtra(EXTRA_OPEN_TAB, TAB_HOME) ?: TAB_HOME
         viewPagerMain.setCurrentItem(initialTab, false)
-        dockIndicator.post { applyDockVisualProgress(initialTab.toFloat()) }
+        dockIndicator.post {
+            applyDockVisualProgress(initialTab.toFloat())
+            pagerReadyForHaptics = true
+        }
 
         // Gently welcome brand-new users with the 3-step Liquid-Glass walkthrough once
         if (!app.settings.onboardingCompleted) {
@@ -234,7 +238,11 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPageSelected(position: Int) {
+                val changed = position != currentTab
                 currentTab = position
+                if (pagerReadyForHaptics && changed) {
+                    HapticHelper.tick(dockIndicator)
+                }
                 if (position == TAB_DEVICES) {
                     renderDeviceModeState()
                     refreshOnlineDevices()
@@ -306,19 +314,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindActions() {
         findViewById<ImageButton>(R.id.btnNavHelp).setOnClickListener {
+            HapticHelper.tick(it)
             GlassDialogHelper.showOnboardingGuide(this) {
                 app.settings.onboardingCompleted = true
             }
         }
         findViewById<ImageButton>(R.id.btnNavSettings).setOnClickListener {
+            HapticHelper.tick(it)
             startActivity(Intent(this, SettingsActivity::class.java))
         }
         homePageView.findViewById<View?>(R.id.cardQuickGuide)?.setOnClickListener {
+            HapticHelper.click(it)
             GlassDialogHelper.showOnboardingGuide(this) {
                 app.settings.onboardingCompleted = true
             }
         }
         devicesPageView.findViewById<View?>(R.id.cardDevicesQuickGuide)?.setOnClickListener {
+            HapticHelper.click(it)
             GlassDialogHelper.showOnboardingGuide(this) {
                 app.settings.onboardingCompleted = true
             }
@@ -327,21 +339,26 @@ class MainActivity : AppCompatActivity() {
         // Floating Dock Navigation
         dockTabHome.setOnClickListener {
             animateDockTapBounce(dockTabHome)
+            if (currentTab == TAB_HOME) HapticHelper.tick(it)
             viewPagerMain.setCurrentItem(TAB_HOME, true)
         }
         dockTabDevices.setOnClickListener {
             animateDockTapBounce(dockTabDevices)
+            if (currentTab == TAB_DEVICES) HapticHelper.tick(it)
             viewPagerMain.setCurrentItem(TAB_DEVICES, true)
         }
 
         // Home Bento & Traffic Actions
         homePageView.findViewById<View>(R.id.cardBentoDevices).setOnClickListener {
+            HapticHelper.click(it)
             viewPagerMain.setCurrentItem(TAB_DEVICES, true)
         }
         homePageView.findViewById<View>(R.id.cardBentoKeepAlive).setOnClickListener {
+            HapticHelper.click(it)
             startActivity(Intent(this, KeepAliveGuideActivity::class.java))
         }
         homePageView.findViewById<View>(R.id.cardTrafficMonitor).setOnClickListener {
+            HapticHelper.click(it)
             val isCampusOnline = app.coordinator.snapshot.value.uiState == GuardUiState.ONLINE
             val snap = app.monthlyTraffic.sampleAndAccumulate(isCampusOnline)
             renderMonthlyTraffic(snap, 0L, 0L, isCampusOnline)
@@ -355,11 +372,13 @@ class MainActivity : AppCompatActivity() {
         btnPrimaryConnect.setOnClickListener {
             val hasCreds = app.secureStore.loadCredentials() != null
             if (!hasCreds) {
+                HapticHelper.reject(it)
                 cardQuickSetup.visibility = View.VISIBLE
                 etQuickUser.requestFocus()
                 Toast.makeText(this, "请先在下方填写学号和密码，只需填一次", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
+            HapticHelper.primaryAction(it)
             runManualConnect()
         }
 
@@ -367,9 +386,11 @@ class MainActivity : AppCompatActivity() {
             val user = etQuickUser.text?.toString()?.trim().orEmpty()
             val pwd = etQuickPass.text?.toString().orEmpty()
             if (user.isBlank() || pwd.isEmpty()) {
+                HapticHelper.reject(it)
                 Toast.makeText(this, "请完整填写学号和密码", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
+            HapticHelper.primaryAction(it)
             app.secureStore.saveCredentials(user, pwd)
             app.settings.appendMaskedLog("首次引导完成：已硬件加密保存账号", user, pwd)
             cardQuickSetup.visibility = View.GONE
@@ -379,11 +400,16 @@ class MainActivity : AppCompatActivity() {
 
         // Multi-Device Tab Actions
         devicesPageView.findViewById<MaterialButton>(R.id.btnRefreshOnline).setOnClickListener {
+            HapticHelper.click(it)
             refreshOnlineDevices()
         }
 
         cardModeSeamless.setOnClickListener {
-            if (app.settings.handoverMode == HandoverMode.PERSONAL_SEAMLESS) return@setOnClickListener
+            if (app.settings.handoverMode == HandoverMode.PERSONAL_SEAMLESS) {
+                HapticHelper.tick(it)
+                return@setOnClickListener
+            }
+            HapticHelper.click(it)
             GlassDialogHelper.showConfirm(
                 context = this,
                 title = "开启“智能无感切换”？",
@@ -400,6 +426,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         cardModeStrict.setOnClickListener {
+            if (app.settings.handoverMode == HandoverMode.STRICT) {
+                HapticHelper.tick(it)
+            } else {
+                HapticHelper.toggle(it, true)
+            }
             app.settings.handoverMode = HandoverMode.STRICT
             app.settings.appendMaskedLog("已切换为安全确认模式")
             renderDeviceModeState()
@@ -407,6 +438,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         devicesPageView.findViewById<View>(R.id.cardMoreDeviceSettings).setOnClickListener {
+            HapticHelper.click(it)
             startActivity(Intent(this, SettingsActivity::class.java))
         }
     }
@@ -497,7 +529,12 @@ class MainActivity : AppCompatActivity() {
                     },
                 )
             } else if (!snap.suggestWebFallbackUrl.isNullOrBlank()) {
+                HapticHelper.reject(btnPrimaryConnect)
                 Toast.makeText(this@MainActivity, "可左滑或点击底部“多设备”手动处理", Toast.LENGTH_LONG).show()
+            } else if (snap.uiState == GuardUiState.ONLINE) {
+                HapticHelper.confirm(btnPrimaryConnect)
+            } else if (snap.uiState == GuardUiState.HARD_FUSE) {
+                HapticHelper.reject(btnPrimaryConnect)
             }
             startForegroundLiveCheck()
         }
@@ -619,6 +656,7 @@ class MainActivity : AppCompatActivity() {
                     "已开网关无感(MAB)：连 Wi-Fi 会绕过本 App 挤掉电脑"
                 }
                 row.findViewById<MaterialButton>(R.id.btnDisableMab).setOnClickListener {
+                    HapticHelper.click(it)
                     GlassDialogHelper.showConfirm(
                         context = this,
                         title = "关闭网关无感认证 (MAB)？",
@@ -630,10 +668,12 @@ class MainActivity : AppCompatActivity() {
                                 tvOnlineSummary.text = "正在关闭 $displayName 的无感认证..."
                                 when (val u = app.coordinator.unbindNoSenseNative(dev)) {
                                     is SelfServiceResult.Success -> {
+                                        HapticHelper.confirm(containerOnlineDevices)
                                         renderOnlineDevices(u.data)
                                         Toast.makeText(this@MainActivity, "已关闭无感认证，以后连网将走保护流程", Toast.LENGTH_LONG).show()
                                     }
                                     is SelfServiceResult.Failure -> {
+                                        HapticHelper.reject(containerOnlineDevices)
                                         Toast.makeText(this@MainActivity, u.message, Toast.LENGTH_LONG).show()
                                         refreshOnlineDevices()
                                     }
@@ -650,8 +690,10 @@ class MainActivity : AppCompatActivity() {
             val btnProtect = row.findViewById<MaterialButton>(R.id.btnDevProtect)
             btnProtect.text = if (isProtected) "取消锁定" else "锁定保护此会话"
             btnProtect.setOnClickListener {
+                HapticHelper.primaryAction(it)
                 lifecycleScope.launch {
                     val synced = app.coordinator.toggleProtectDeviceNative(dev, !isProtected)
+                    HapticHelper.confirm(containerOnlineDevices)
                     val tip = if (!isProtected) {
                         if (synced) "已按实时会话锁定保护（并同步到校园网账号）" else "已按实时会话锁定保护（不依赖 MAC）"
                     } else {
@@ -665,6 +707,7 @@ class MainActivity : AppCompatActivity() {
             val btnKick = row.findViewById<MaterialButton>(R.id.btnDevKick)
             btnKick.text = if (dev.isCurrentDevice) "本机下线" else "下线"
             btnKick.setOnClickListener {
+                HapticHelper.reject(it)
                 val extraHint = if (dev.isCurrentDevice && app.settings.autoCloseWifiAfterSelfKick) {
                     "\n下线后将自动关闭 Wi-Fi（或弹出系统快捷开关）并暂停自动回连。"
                 } else {

@@ -34,7 +34,10 @@ class PortalWebFallbackActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_web_fallback)
 
-        findViewById<ImageButton>(R.id.btnBack).setOnClickListener { finish() }
+        findViewById<ImageButton>(R.id.btnBack).setOnClickListener {
+            HapticHelper.tick(it)
+            finish()
+        }
 
         val requestedUrl = intent.getStringExtra(EXTRA_URL) ?: PortalAllowList.SELF_SERVICE_URL
         val safeUrl = if (PortalAllowList.isAllowedUrl(requestedUrl)) {

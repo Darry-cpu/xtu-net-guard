@@ -59,10 +59,12 @@ object GlassDialogHelper {
         btnConfirm.text = confirmText
 
         btnCancel.setOnClickListener {
+            HapticHelper.tick(it)
             dialog.dismiss()
             onCancel?.invoke()
         }
         btnConfirm.setOnClickListener {
+            HapticHelper.primaryAction(it)
             dialog.dismiss()
             onConfirm()
         }
@@ -102,14 +104,18 @@ object GlassDialogHelper {
         val et = view.findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.etCaptchaInput)
 
         view.findViewById<MaterialButton>(R.id.btnCaptchaCancel).setOnClickListener {
+            HapticHelper.tick(it)
             dialog.dismiss()
             onCancel?.invoke()
         }
         view.findViewById<MaterialButton>(R.id.btnCaptchaSubmit).setOnClickListener {
             val code = et.text?.toString()?.trim().orEmpty()
             if (code.isNotBlank()) {
+                HapticHelper.primaryAction(it)
                 dialog.dismiss()
                 onSubmit(code)
+            } else {
+                HapticHelper.reject(it)
             }
         }
 
@@ -221,6 +227,7 @@ object GlassDialogHelper {
                     dp(36),
                 ).apply { marginStart = dp(8) }
                 setOnClickListener {
+                    if (isProtected) HapticHelper.reject(it) else HapticHelper.primaryAction(it)
                     dialog.dismiss()
                     onPickDevice(dev)
                 }
@@ -232,6 +239,7 @@ object GlassDialogHelper {
         }
 
         view.findViewById<MaterialButton>(R.id.btnPickerCancel).setOnClickListener {
+            HapticHelper.tick(it)
             dialog.dismiss()
             onCancel?.invoke()
         }
@@ -336,6 +344,7 @@ object GlassDialogHelper {
         renderStep(animate = false)
 
         btnSkip.setOnClickListener {
+            HapticHelper.tick(it)
             if (idx == 0) {
                 dialog.dismiss()
                 onFinished()
@@ -346,9 +355,11 @@ object GlassDialogHelper {
         }
         btnNext.setOnClickListener {
             if (idx < steps.lastIndex) {
+                HapticHelper.tick(it)
                 idx++
                 renderStep(animate = true)
             } else {
+                HapticHelper.confirm(it)
                 dialog.dismiss()
                 onFinished()
             }
@@ -504,10 +515,12 @@ object GlassDialogHelper {
                 )
                 if (!dialog.isShowing) return@launch
                 result.onSuccess { apkFile ->
+                    HapticHelper.confirm(view)
                     downloadedFile = apkFile
                     progressBar.setProgressCompat(100, true)
                     triggerInstall(apkFile)
                 }.onFailure { err ->
+                    HapticHelper.reject(view)
                     progressBar.setProgressCompat(0, false)
                     tvProgress.text = "下载未完成"
                     tvPercent.text = ""
@@ -520,17 +533,23 @@ object GlassDialogHelper {
             }
         }
 
-        btnAction.setOnClickListener { startAutoDownload() }
+        btnAction.setOnClickListener {
+            HapticHelper.primaryAction(it)
+            startAutoDownload()
+        }
         btnSkip.setOnClickListener {
+            HapticHelper.tick(it)
             downloadJob?.cancel()
             dialog.dismiss()
         }
         tvIgnore.setOnClickListener {
+            HapticHelper.click(it)
             downloadJob?.cancel()
             onIgnoreVersion()
             dialog.dismiss()
         }
         tvBrowser.setOnClickListener {
+            HapticHelper.click(it)
             downloadJob?.cancel()
             AppUpdateChecker.openReleaseDownload(context, release)
             dialog.dismiss()

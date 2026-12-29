@@ -30,6 +30,10 @@ class SettingsRepository(context: Context) {
         get() = prefs.getBoolean(KEY_HEARTBEAT_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_HEARTBEAT_ENABLED, value).apply()
 
+    var hapticFeedbackEnabled: Boolean
+        get() = prefs.getBoolean(KEY_HAPTIC_FEEDBACK, true)
+        set(value) = prefs.edit().putBoolean(KEY_HAPTIC_FEEDBACK, value).apply()
+
     var protectLongestOnlineEnabled: Boolean
         get() = prefs.getBoolean(KEY_PROTECT_LONGEST, true)
         set(value) = prefs.edit().putBoolean(KEY_PROTECT_LONGEST, value).apply()
@@ -239,6 +243,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_MODE = "handover_mode"
         private const val KEY_SERVICE_OVERRIDE = "service_override"
         private const val KEY_HEARTBEAT_ENABLED = "heartbeat_enabled"
+        private const val KEY_HAPTIC_FEEDBACK = "haptic_feedback_enabled"
         private const val KEY_PROTECT_LONGEST = "protect_longest_online"
         private const val KEY_AUTO_CLOSE_WIFI_SELF_KICK = "auto_close_wifi_self_kick"
         private const val KEY_AUTO_DISABLE_MOBILE_MAB = "auto_disable_mobile_mab"

@@ -242,17 +242,24 @@ public sealed class WindowsGuardCoordinator : IDisposable
 
         return await Task.Run(() =>
         {
+            var nic = DirectHttpTransport.DetectActivePhysicalNic(includeProfileMetadata: false);
             var self = BuildSelfClient();
             var res = self.ListOnlineDevices(creds.StudentId, creds.Password, captchaCode, pending);
             PersistSelfCookies(self);
             if (res.IsSuccess && res.Data is not null)
             {
-                OnlineDevices = res.Data;
-                SyncServerProtectedDevices(res.Data);
-                OnlineDevicesChanged?.Invoke(res.Data);
-                var protCount = res.Data.Count(d => d.IsServerTaggedProtected);
-                var mabCount = res.Data.Count(d => d.BindNoSense);
-                _settings.AppendMaskedLog($"已刷新在线设备：在线 {res.Data.Count} 台（云端保护={protCount}，已开无感={mabCount}）", creds.StudentId, creds.Password);
+                var list = res.Data;
+                if (nic is not null && !string.IsNullOrWhiteSpace(nic.Ipv4) && !list.Any(d => d.IsCurrentDevice))
+                {
+                    list = list.Select(d => d.Ip == nic.Ipv4 ? d with { IsCurrentDevice = true } : d).ToList();
+                    res = res with { Data = list };
+                }
+                OnlineDevices = list;
+                SyncServerProtectedDevices(list);
+                OnlineDevicesChanged?.Invoke(list);
+                var protCount = list.Count(d => d.IsServerTaggedProtected);
+                var mabCount = list.Count(d => d.BindNoSense);
+                _settings.AppendMaskedLog($"已刷新在线设备：在线 {list.Count} 台（云端保护={protCount}，已开无感={mabCount}）", creds.StudentId, creds.Password);
             }
             return res;
         });

@@ -204,6 +204,38 @@ class GuardCoordinator(
     }
 
     /**
+     * Restores `isCurrentDevice = true` via local physical Wi-Fi IPv4 when XTU's server
+     * returns `currentDevice = false` (which happens on NAT'd campus subnets like 172.17.x.x
+     * or when requests traverse a non-bypassable VPN!).
+     */
+    private fun enrichCurrentDevice(devices: List<OnlineDevice>, localIpv4: String): List<OnlineDevice> {
+        if (localIpv4.isBlank()) return devices
+        if (devices.any { it.isCurrentDevice }) return devices
+        return devices.map { d ->
+            if (d.ip == localIpv4) d.copy(isCurrentDevice = true) else d
+        }
+    }
+
+    private fun findCurrentDevice(devices: List<OnlineDevice>, localIpv4: String): OnlineDevice? =
+        devices.firstOrNull { it.isCurrentDevice }
+            ?: devices.firstOrNull { localIpv4.isNotBlank() && it.ip == localIpv4 }
+
+    /**
+     * Collects all mobile devices whose gateway MAB (`bindNoSense`) should be auto-unbound:
+     * 1) This device (matched by `isCurrentDevice` OR `ip == localIpv4`), unless user locked it as `[保护]`;
+     * 2) Any other `[移动]`-tagged mobile device (never touching `[保护]` or desktop sessions).
+     */
+    private fun findMobileMabTargets(devices: List<OnlineDevice>, localIpv4: String): List<OnlineDevice> {
+        if (!settings.autoDisableMobileMab) return emptyList()
+        val me = findCurrentDevice(devices, localIpv4)
+        return devices.filter { d ->
+            val isSelf = (me != null && d.sessionKey == me.sessionKey) || d.isCurrentDevice || (localIpv4.isNotBlank() && d.ip == localIpv4)
+            val isEligibleMobile = isSelf || d.isServerTaggedMobile
+            isEligibleMobile && !d.isServerTaggedProtected && d.bindNoSense && d.noSenseUuid.isNotBlank()
+        }
+    }
+
+    /**
      * Multi-pass post-login mobile hygiene (solves Ruijie v5 async MAB binding lag!).
      * XTU's gateway often binds MAB (`bindNoSense=true`) asynchronously 2–12 seconds AFTER
      * portal login succeeds, so a single immediate check misses it. This runs non-blocking
@@ -226,47 +258,53 @@ class GuardCoordinator(
                 val listRes = runCatching { selfClient.listOnlineDevices(studentId, password) }.getOrNull()
                 if (listRes !is SelfServiceResult.Success) continue
 
-                _onlineDevices.value = listRes.data
-                syncServerProtectedDevices(listRes.data)
-                val me = listRes.data.firstOrNull { it.isCurrentDevice }
-                if (me != null) {
-                    if (!me.isServerTaggedProtected && !me.isServerTaggedMobile) {
-                        val label = "${Build.BRAND} ${Build.MODEL}".trim().take(20)
-                        val ok = selfClient.tagDeviceAsMobileOnServer(me, label)
-                        settings.appendMaskedLog("移动端自动标记($label): ok=$ok", studentId, password)
-                    }
-                    if (!settings.autoDisableMobileMab || me.isServerTaggedProtected) {
-                        persistSelfCookies(selfClient)
-                        return@launch
-                    }
-                    if (me.bindNoSense && me.noSenseUuid.isNotBlank()) {
-                        val unbindRes = selfClient.unbindNoSense(me.noSenseUuid)
+                val devices = enrichCurrentDevice(listRes.data, wifi.ipv4)
+                _onlineDevices.value = devices
+                syncServerProtectedDevices(devices)
+                val me = findCurrentDevice(devices, wifi.ipv4)
+                if (me != null && !me.isServerTaggedProtected && !me.isServerTaggedMobile) {
+                    val label = "${Build.BRAND} ${Build.MODEL}".trim().take(20)
+                    val ok = selfClient.tagDeviceAsMobileOnServer(me, label)
+                    settings.appendMaskedLog("移动端自动标记($label): ok=$ok", studentId, password)
+                }
+                if (!settings.autoDisableMobileMab) {
+                    persistSelfCookies(selfClient)
+                    return@launch
+                }
+                val targets = findMobileMabTargets(devices, wifi.ipv4)
+                if (targets.isNotEmpty()) {
+                    var anyUnbound = false
+                    for (t in targets) {
+                        val unbindRes = selfClient.unbindNoSense(t.noSenseUuid)
                         if (unbindRes is SelfServiceResult.Success) {
+                            anyUnbound = true
                             sawAndUnbound = true
-                            delay(1_500L)
-                            val verifyRes = runCatching { selfClient.listOnlineDevices(studentId, password) }.getOrNull()
-                            if (verifyRes is SelfServiceResult.Success) {
-                                _onlineDevices.value = verifyRes.data
-                                syncServerProtectedDevices(verifyRes.data)
-                                val meAfter = verifyRes.data.firstOrNull { it.isCurrentDevice }
-                                if (meAfter != null && !meAfter.bindNoSense) {
-                                    settings.appendMaskedLog(
-                                        "第 ${passIdx + 1} 次核验已彻底关闭本机网关无感(MAB)",
-                                        studentId,
-                                        password,
-                                    )
-                                    persistSelfCookies(selfClient)
-                                    return@launch
-                                }
-                            }
                         } else if (unbindRes is SelfServiceResult.Failure) {
-                            settings.appendMaskedLog("第 ${passIdx + 1} 次关闭无感待重试: ${unbindRes.message}", studentId, password)
+                            settings.appendMaskedLog("第 ${passIdx + 1} 次关闭无感待重试(${t.ip}): ${unbindRes.message}", studentId, password)
                         }
-                    } else if (sawAndUnbound || passIdx >= 2) {
-                        // Confirmed clean after the async MAB creation window (~12s+)
-                        persistSelfCookies(selfClient)
-                        return@launch
                     }
+                    if (anyUnbound) {
+                        delay(1_500L)
+                        val verifyRes = runCatching { selfClient.listOnlineDevices(studentId, password) }.getOrNull()
+                        if (verifyRes is SelfServiceResult.Success) {
+                            val afterList = enrichCurrentDevice(verifyRes.data, wifi.ipv4)
+                            _onlineDevices.value = afterList
+                            syncServerProtectedDevices(afterList)
+                            if (findMobileMabTargets(afterList, wifi.ipv4).isEmpty()) {
+                                settings.appendMaskedLog(
+                                    "第 ${passIdx + 1} 次核验已彻底关闭移动端网关无感(MAB)",
+                                    studentId,
+                                    password,
+                                )
+                                persistSelfCookies(selfClient)
+                                return@launch
+                            }
+                        }
+                    }
+                } else if (sawAndUnbound || passIdx >= 2) {
+                    // Confirmed clean after the async MAB creation window (~12s+)
+                    persistSelfCookies(selfClient)
+                    return@launch
                 }
                 persistSelfCookies(selfClient)
             }
@@ -274,13 +312,14 @@ class GuardCoordinator(
     }
 
     /**
-     * Periodic background self-heal called by NetGuardService while screen is ON & campus online.
-     * Throttled to once every 3 minutes so even silent Wi-Fi reconnects have MAB auto-unbound.
+     * Periodic background self-heal called when campus Wi-Fi is online (both from foreground probe
+     * and NetGuardService). Throttled to once every 60 seconds so silent gateway MAB re-bindings
+     * are healed promptly even when the persistent service is disabled.
      */
     suspend fun ensureMobileMabDisabledIfOnline() = withContext(Dispatchers.IO) {
         if (!settings.autoDisableMobileMab) return@withContext
         val now = System.currentTimeMillis()
-        if (now - lastPeriodicMabCheckMs < 180_000L) return@withContext
+        if (now - lastPeriodicMabCheckMs < 60_000L) return@withContext
         val creds = secureStore.loadCredentials() ?: return@withContext
         val wifi = binder.findActiveWifi() ?: return@withContext
         if (wifi.isMetered) return@withContext
@@ -289,17 +328,31 @@ class GuardCoordinator(
         val selfClient = buildSelfServiceClient(transport)
         val listRes = runCatching { selfClient.listOnlineDevices(creds.studentId, creds.password) }.getOrNull()
         if (listRes is SelfServiceResult.Success) {
-            _onlineDevices.value = listRes.data
-            syncServerProtectedDevices(listRes.data)
-            val me = listRes.data.firstOrNull { it.isCurrentDevice }
-            if (me != null && !me.isServerTaggedProtected && me.bindNoSense && me.noSenseUuid.isNotBlank()) {
-                val u = selfClient.unbindNoSense(me.noSenseUuid)
-                if (u is SelfServiceResult.Success) {
-                    settings.appendMaskedLog("后台巡检自动关闭本机网关无感(MAB)", creds.studentId, creds.password)
+            val devices = enrichCurrentDevice(listRes.data, wifi.ipv4)
+            _onlineDevices.value = devices
+            syncServerProtectedDevices(devices)
+            val me = findCurrentDevice(devices, wifi.ipv4)
+            if (me != null && !me.isServerTaggedProtected && !me.isServerTaggedMobile) {
+                val label = "${Build.BRAND} ${Build.MODEL}".trim().take(20)
+                selfClient.tagDeviceAsMobileOnServer(me, label)
+            }
+            val targets = findMobileMabTargets(devices, wifi.ipv4)
+            if (targets.isNotEmpty()) {
+                var anySuccess = false
+                for (t in targets) {
+                    val u = selfClient.unbindNoSense(t.noSenseUuid)
+                    if (u is SelfServiceResult.Success) {
+                        anySuccess = true
+                        settings.appendMaskedLog("自动巡检已关闭移动端 ${t.ip} 网关无感(MAB)", creds.studentId, creds.password)
+                    }
+                }
+                if (anySuccess) {
                     delay(1_200L)
                     val refreshed = runCatching { selfClient.listOnlineDevices(creds.studentId, creds.password) }.getOrNull()
                     if (refreshed is SelfServiceResult.Success) {
-                        _onlineDevices.value = refreshed.data
+                        val enriched = enrichCurrentDevice(refreshed.data, wifi.ipv4)
+                        _onlineDevices.value = enriched
+                        syncServerProtectedDevices(enriched)
                     }
                 }
             }
@@ -316,6 +369,9 @@ class GuardCoordinator(
             val (res, usedVpnFallback) = probeWithVpnFallback(wifi)
             when (res.status) {
                 ProbeStatus.XTU_ONLINE -> {
+                    if (settings.autoDisableMobileMab) {
+                        hygieneScope.launch { runCatching { ensureMobileMabDisabledIfOnline() } }
+                    }
                     publish(GuardUiState.ONLINE, "湘大校园网已连通", "校园网畅通")
                 }
                 ProbeStatus.EXTERNAL_WIFI_ONLINE -> {
@@ -361,6 +417,7 @@ class GuardCoordinator(
         val creds = secureStore.loadCredentials()
             ?: return@withContext SelfServiceResult.Failure("请先保存湘大学号与校园网密码")
 
+        val activeWifiIp = binder.findActiveWifi()?.ipv4.orEmpty()
         val transport = createSelfServiceTransport(net)
         val selfClient = buildSelfServiceClient(transport)
         var res = selfClient.listOnlineDevices(
@@ -369,17 +426,28 @@ class GuardCoordinator(
             captchaCode = captchaCode,
             pendingChallenge = pendingChallenge,
         )
-        // Auto-heal本机 MAB right inside device refresh so the user NEVER needs multiple manual refreshes!
-        if (res is SelfServiceResult.Success && settings.autoDisableMobileMab) {
-            val me = res.data.firstOrNull { it.isCurrentDevice }
-            if (me != null && !me.isServerTaggedProtected && me.bindNoSense && me.noSenseUuid.isNotBlank()) {
-                val u = selfClient.unbindNoSense(me.noSenseUuid)
-                if (u is SelfServiceResult.Success) {
-                    settings.appendMaskedLog("刷新列表时自动关闭本机网关无感(MAB)", creds.studentId, creds.password)
-                    delay(1_200L)
-                    val verified = selfClient.listOnlineDevices(creds.studentId, creds.password)
-                    if (verified is SelfServiceResult.Success) {
-                        res = verified
+        // Enrich local currentDevice via wlan0 IPv4 (handles NAT'd 172.17.x.x subnets & VPNs)
+        // and auto-heal mobile MAB right inside device refresh!
+        if (res is SelfServiceResult.Success) {
+            val enriched = enrichCurrentDevice(res.data, activeWifiIp)
+            res = SelfServiceResult.Success(enriched)
+            if (settings.autoDisableMobileMab) {
+                val targets = findMobileMabTargets(enriched, activeWifiIp)
+                if (targets.isNotEmpty()) {
+                    var anySuccess = false
+                    for (t in targets) {
+                        val u = selfClient.unbindNoSense(t.noSenseUuid)
+                        if (u is SelfServiceResult.Success) {
+                            anySuccess = true
+                            settings.appendMaskedLog("刷新列表时自动关闭移动端 ${t.ip} 网关无感(MAB)", creds.studentId, creds.password)
+                        }
+                    }
+                    if (anySuccess) {
+                        delay(1_200L)
+                        val verified = selfClient.listOnlineDevices(creds.studentId, creds.password)
+                        if (verified is SelfServiceResult.Success) {
+                            res = SelfServiceResult.Success(enrichCurrentDevice(verified.data, activeWifiIp))
+                        }
                     }
                 }
             }

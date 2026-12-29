@@ -62,6 +62,17 @@ public static class GlassDialogs
 
         content = new StackPanel { Orientation = WpfOrientation.Vertical };
         outer.Child = content;
+        var scaleTf = new ScaleTransform(0.95, 0.95);
+        outer.RenderTransformOrigin = new System.Windows.Point(0.5, 0.5);
+        outer.RenderTransform = scaleTf;
+        outer.Opacity = 0;
+        win.Loaded += (_, _) =>
+        {
+            var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+            outer.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
+            scaleTf.BeginAnimation(ScaleTransform.ScaleXProperty, new System.Windows.Media.Animation.DoubleAnimation(0.95, 1, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+            scaleTf.BeginAnimation(ScaleTransform.ScaleYProperty, new System.Windows.Media.Animation.DoubleAnimation(0.95, 1, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+        };
         win.Content = outer;
         return win;
     }
@@ -404,10 +415,16 @@ public static class GlassDialogs
         string currentVersion,
         XtuNetGuard.Core.Update.AppReleaseInfo release)
     {
-        var cleanNotes = System.Text.RegularExpressions.Regex.Replace(release.Notes ?? "", @"#+\s*", "")
-            .Replace("**", "")
-            .Trim();
-        if (cleanNotes.Length > 500) cleanNotes = cleanNotes[..500] + "...";
+        var cleanLines = (release.Notes ?? "")
+            .Split('\n')
+            .Select(l => l.Trim())
+            .Where(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("### 下载说明", StringComparison.Ordinal) && !l.StartsWith("## ", StringComparison.Ordinal))
+            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"^#+\s*", ""))
+            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"^[-*]\s+", "• "))
+            .Select(l => l.Replace("**", "").Replace("`", "").Trim())
+            .Where(l => !string.IsNullOrWhiteSpace(l));
+        var cleanNotes = string.Join("\n", cleanLines);
+        if (cleanNotes.Length > 480) cleanNotes = cleanNotes[..480] + "...";
         if (string.IsNullOrWhiteSpace(cleanNotes)) cleanNotes = "包含体验优化与问题修复，建议更新至最新版本。";
 
         var result = UpdateDialogAction.Skipped;
@@ -416,24 +433,36 @@ public static class GlassDialogs
 
         var win = CreateGlassShell(owner, 470, out var sp);
 
-        // Brand Logo
+        // Brand Logo (seamless, no extra double border)
         try
         {
             var logo = new BitmapImage(new Uri("pack://application:,,,/Assets/brand_logo.png", UriKind.Absolute));
-            sp.Children.Add(new System.Windows.Controls.Image
+            var img = new System.Windows.Controls.Image
             {
                 Source = logo,
-                Width = 56,
-                Height = 56,
+                Width = 60,
+                Height = 60,
                 HorizontalAlignment = WpfHorizontalAlignment.Center
-            });
+            };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            sp.Children.Add(img);
         }
         catch { }
+
+        sp.Children.Add(new TextBlock
+        {
+            Text = $"发现新版本 {release.TagName}",
+            Margin = new Thickness(0, 12, 0, 0),
+            FontSize = 19,
+            FontWeight = FontWeights.Bold,
+            Foreground = Res("XtuTextPrimary"),
+            TextAlignment = TextAlignment.Center
+        });
 
         // Version Jump Pill
         var badge = new Border
         {
-            Margin = new Thickness(0, 12, 0, 0),
+            Margin = new Thickness(0, 8, 0, 0),
             HorizontalAlignment = WpfHorizontalAlignment.Center,
             CornerRadius = new CornerRadius(12),
             Background = Res("XtuPrimarySoft"),
@@ -448,19 +477,18 @@ public static class GlassDialogs
         };
         sp.Children.Add(badge);
 
-        sp.Children.Add(new TextBlock
+        // Frosted Inset Changelog Card
+        var notesCard = new Border
         {
-            Text = $"发现新版本 {release.TagName}",
-            Margin = new Thickness(0, 10, 0, 0),
-            FontSize = 19,
-            FontWeight = FontWeights.Bold,
-            Foreground = Res("XtuTextPrimary"),
-            TextAlignment = TextAlignment.Center
-        });
-
+            Margin = new Thickness(0, 14, 0, 0),
+            CornerRadius = new CornerRadius(14),
+            Background = Res("XtuCardElevated"),
+            BorderBrush = Res("XtuStroke"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(14, 12, 14, 12)
+        };
         var notesScroll = new ScrollViewer
         {
-            Margin = new Thickness(0, 12, 0, 0),
             MaxHeight = 165,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         };
@@ -468,11 +496,12 @@ public static class GlassDialogs
         {
             Text = cleanNotes,
             FontSize = 13,
-            LineHeight = 20.5,
+            LineHeight = 21,
             Foreground = Res("XtuTextSecondary"),
             TextWrapping = TextWrapping.Wrap
         };
-        sp.Children.Add(notesScroll);
+        notesCard.Child = notesScroll;
+        sp.Children.Add(notesCard);
 
         // Live download progress area (hidden until user clicks update)
         var progressPanel = new StackPanel
@@ -503,14 +532,16 @@ public static class GlassDialogs
         progressPanel.Children.Add(progressBar);
         sp.Children.Add(progressPanel);
 
-        // Primary & Skip buttons
-        var row = new Grid { Margin = new Thickness(0, 20, 0, 0) };
+        // Balanced Equal-Height Single-Line Pill Buttons
+        var row = new Grid { Margin = new Thickness(0, 18, 0, 0) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25, GridUnitType.Star) });
 
         var btnSkip = CreatePillButton("跳过", primary: false);
-        var btnUpdate = CreatePillButton("立即下载更新", primary: true);
+        btnSkip.Height = 42;
+        var btnUpdate = CreatePillButton("立即更新", primary: true);
+        btnUpdate.Height = 42;
         Grid.SetColumn(btnSkip, 0);
         Grid.SetColumn(btnUpdate, 2);
         row.Children.Add(btnSkip);

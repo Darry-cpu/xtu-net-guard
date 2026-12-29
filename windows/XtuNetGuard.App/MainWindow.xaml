@@ -35,10 +35,9 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <Border Grid.Column="0" Width="38" Height="38" CornerRadius="11" Background="White"
-                        VerticalAlignment="Center" BorderBrush="{DynamicResource XtuStroke}" BorderThickness="1" Padding="2">
-                    <Image Source="pack://application:,,,/Assets/brand_logo.png" Stretch="Uniform"/>
-                </Border>
+                <Image Grid.Column="0" Width="38" Height="38" VerticalAlignment="Center"
+                       Source="pack://application:,,,/Assets/brand_logo.png" Stretch="Uniform"
+                       RenderOptions.BitmapScalingMode="HighQuality"/>
 
                 <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" Orientation="Horizontal">
                     <TextBlock Text="XTU Net Guard" FontSize="17.5" FontWeight="Bold"

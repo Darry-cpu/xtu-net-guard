@@ -273,6 +273,7 @@ object GlassDialogHelper {
 
         val tvBadge = view.findViewById<TextView>(R.id.tvGuideStepBadge)
         val ivIcon = view.findViewById<ImageView>(R.id.ivGuideIcon)
+        val iconFrame = ivIcon.parent as? android.view.View
         val tvTitle = view.findViewById<TextView>(R.id.tvGuideTitle)
         val tvBody = view.findViewById<TextView>(R.id.tvGuideBody)
         val dots = listOf(
@@ -293,6 +294,10 @@ object GlassDialogHelper {
             val s = steps[idx]
             tvBadge.text = "新手引导 · 第 ${idx + 1} / ${steps.size} 步"
             ivIcon.setImageResource(s.iconRes)
+            val isBrandLogo = s.iconRes == R.drawable.ic_brand_logo
+            iconFrame?.setBackgroundResource(if (isBrandLogo) 0 else R.drawable.bg_circle_btn)
+            val iconPx = dp(if (isBrandLogo) 62 else 36)
+            ivIcon.layoutParams = ivIcon.layoutParams.apply { width = iconPx; height = iconPx }
             tvTitle.text = s.title
             tvBody.text = s.body
             btnSkip.text = if (idx == 0) "跳过" else "上一步"
@@ -371,12 +376,7 @@ object GlassDialogHelper {
         dialog.setCancelable(false)
         dialog.setCanceledOnTouchOutside(false)
 
-        val cleanNotes = release.notes
-            .replace(Regex("""#+\s*"""), "")
-            .replace("**", "")
-            .trim()
-            .take(500)
-            .ifBlank { "包含体验优化与问题修复，建议更新至最新版本。" }
+        val cleanNotes = formatReleaseNotesForDisplay(release.notes)
 
         view.findViewById<TextView>(R.id.tvUpdateVersionBadge).text = "v$currentVersion  →  ${release.tagName}"
         view.findViewById<TextView>(R.id.tvUpdateTitle).text = "发现新版本 ${release.tagName}"
@@ -398,13 +398,13 @@ object GlassDialogHelper {
                 ApkInstallOutcome.LAUNCHED_INSTALLER -> {
                     tvProgress.text = "安装包已就绪，正在呼出系统安装器..."
                     btnAction.isEnabled = true
-                    btnAction.text = "重新呼出安装"
+                    btnAction.text = "重新安装"
                     btnSkip.text = "关闭"
                 }
                 ApkInstallOutcome.NEED_INSTALL_PERMISSION -> {
                     tvProgress.text = "请在系统设置中允许「安装未知应用」，返回后点下方按钮即可安装"
                     btnAction.isEnabled = true
-                    btnAction.text = "已授权，立即安装"
+                    btnAction.text = "立即安装"
                     btnSkip.text = "关闭"
                     Toast.makeText(context, "请开启「允许来自此来源的应用」后返回点击安装", Toast.LENGTH_LONG).show()
                 }
@@ -430,7 +430,7 @@ object GlassDialogHelper {
             progressBar.progress = 0
             btnAction.isEnabled = false
             btnAction.text = "下载中..."
-            btnSkip.text = "取消下载"
+            btnSkip.text = "取消"
             tvIgnore.visibility = View.GONE
             tvBrowser.visibility = View.VISIBLE
 
@@ -458,7 +458,7 @@ object GlassDialogHelper {
                     triggerInstall(apkFile)
                 }.onFailure { err ->
                     progressBar.isIndeterminate = false
-                    tvProgress.text = "下载未完成：${err.message ?: "网络连接超时"}，可重试或点击下方浏览器下载"
+                    tvProgress.text = "下载未完成：${err.message ?: "网络连接超时"}，可重试或点下方浏览器下载"
                     btnAction.isEnabled = true
                     btnAction.text = "重试下载"
                     btnSkip.text = "跳过"
@@ -496,5 +496,21 @@ object GlassDialogHelper {
             setDimAmount(0.55f)
         }
         dialog.show()
+    }
+
+    private fun formatReleaseNotesForDisplay(raw: String): String {
+        val lines = raw.lines()
+            .map { it.trim() }
+            .filter { it.isNotBlank() && !it.startsWith("### 下载说明") && !it.startsWith("## ") }
+            .map { line ->
+                line.replace(Regex("""^#+\s*"""), "")
+                    .replace(Regex("""^[-*]\s+"""), "• ")
+                    .replace("**", "")
+                    .replace("`", "")
+                    .trim()
+            }
+            .filter { it.isNotBlank() }
+        val joined = lines.joinToString("\n").trim()
+        return joined.ifBlank { "包含体验优化与问题修复，建议更新至最新版本。" }.take(460)
     }
 }

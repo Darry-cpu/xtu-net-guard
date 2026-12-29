@@ -22,23 +22,12 @@
             android:paddingEnd="@dimen/screen_horizontal_padding"
             android:paddingBottom="8dp">
 
-            <com.google.android.material.card.MaterialCardView
+            <ImageView
                 android:layout_width="42dp"
                 android:layout_height="42dp"
-                app:cardBackgroundColor="#FFFFFF"
-                app:cardCornerRadius="12dp"
-                app:cardElevation="0dp"
-                app:strokeColor="@color/xtu_stroke"
-                app:strokeWidth="1dp">
-
-                <ImageView
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:contentDescription="@string/app_name"
-                    android:padding="2dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_brand_logo" />
-            </com.google.android.material.card.MaterialCardView>
+                android:contentDescription="@string/app_name"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_brand_logo" />
 
             <LinearLayout
                 android:layout_width="0dp"

@@ -188,6 +188,24 @@ Check("External home/cafe Wi-Fi with non-XTU SSID (even on 10.x or 172.16.x) is 
     AssertEq(ProbeStatus.EXTERNAL_WIFI_ONLINE, res.Status, "External Wi-Fi must NOT be treated as XTU");
 });
 
+Check("Real XTU-STUDENT Wi-Fi is recognized as XTU_ONLINE even when Windows Metered connection is enabled", () =>
+{
+    var mock = new MockTransport(url => url.Contains("connecttest.txt")
+        ? new HttpResponse(200, new(), PortalClient.ExpectMsftBody)
+        : new HttpResponse(200, new(), """{"code":200,"data":"https://zz.xtu.edu.cn/cas-sso"}"""));
+    var client = new PortalClient(mock);
+    var ctx = new CampusNetworkContext(
+        LocalIpv4: "172.25.225.68",
+        IsMetered: true,
+        IsWifi: true,
+        ProfileName: "XTU-STUDENT",
+        GatewayIpv4: "172.25.240.1",
+        DnsServers: ["114.114.114.114", "8.8.8.8"],
+        PrefixLength: 20);
+    var res = client.Probe(networkContext: ctx, verifyCampusIfOnline: true);
+    AssertEq(ProbeStatus.XTU_ONLINE, res.Status, "XTU-STUDENT with Windows Metered=true should still be XTU_ONLINE");
+});
+
 Check("Real XTU-STUDENT Wi-Fi is recognized as XTU_ONLINE when direct portal is reachable", () =>
 {
     var mock = new MockTransport(url => url.Contains("connecttest.txt")

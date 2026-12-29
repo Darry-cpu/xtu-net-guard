@@ -514,11 +514,11 @@ public sealed class DirectHttpTransport : IHttpTransport, IDisposable
             int score = 0;
             if (PortalClient.IsXtuProfileName(profileName)) score += 400;
             if (PortalClient.HasXtuCampusDns(ctx)) score += 300;
-            if (!PortalClient.IsLikelyMobileHotspot(ctx) && PortalClient.IsLikelyXtuCampusSubnet(ipv4, isMetered)) score += 180;
+            if (!PortalClient.IsLikelyMobileHotspot(ctx) && PortalClient.IsLikelyXtuCampusSubnet(ipv4, isMetered: false)) score += 180;
             if (!string.IsNullOrWhiteSpace(gw)) score += 60;
             if (nic.NetworkInterfaceType == NetworkInterfaceType.Ethernet) score += 25;
             if (isWifi) score += 15;
-            if (isMetered || PortalClient.IsLikelyMobileHotspot(ctx)) score -= 120;
+            if (PortalClient.IsLikelyMobileHotspot(ctx)) score -= 120;
 
             candidates.Add((nic, info, score));
         }

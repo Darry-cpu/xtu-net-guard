@@ -7,17 +7,30 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import cn.xtu.netguard.core.update.AppReleaseInfo
+import cn.xtu.netguard.core.update.DownloadCandidate
 import cn.xtu.netguard.core.update.ReleaseUpdateParser
 import cn.xtu.netguard.core.update.UpdateCheckResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipFile
 
 enum class ApkInstallOutcome {
     LAUNCHED_INSTALLER,
@@ -26,8 +39,11 @@ enum class ApkInstallOutcome {
 }
 
 /**
- * Lightweight, privacy-safe GitHub Releases update checker & automatic in-app APK downloader for Android.
- * Uses the system default internet route so it reaches GitHub smoothly over campus Wi-Fi or 4G/5G.
+ * China-direct accelerated update checker & in-app APK downloader for Android:
+ * - Races repo-hosted `update.json` across verified China mirrors + GitHub raw (bypasses GitHub API 60/hr campus NAT limit)
+ * - Falls back to GitHub Releases API (including native asset SHA-256 digest)
+ * - Races download candidates to first verified PK chunk, streams with live progress + SHA-256 integrity check,
+ *   and automatically fails over to backup mirrors / GitHub direct on timeout, fake-200 HTML, or hash mismatch.
  */
 object AppUpdateChecker {
     private const val SESSION_CHECK_THROTTLE_MS = 60_000L // Prevent redundant checks on screen rotation
@@ -59,15 +75,29 @@ object AppUpdateChecker {
 
     suspend fun checkLatestRelease(context: Context): UpdateCheckResult = withContext(Dispatchers.IO) {
         val current = getInstalledVersionName(context)
-        try {
-            val conn = (URL(ReleaseUpdateParser.LATEST_RELEASE_API_URL).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 8_000
-                readTimeout = 8_000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "XTU-Net-Guard-Android/$current")
-                setRequestProperty("Connection", "close")
+        val userAgent = "XTU-Net-Guard-Android/$current"
+
+        // 1. Fast parallel race on `update.json` across China mirrors + GitHub raw (zero API rate-limit!)
+        val manifestRelease = fetchManifestFastest(userAgent)
+        if (manifestRelease != null) {
+            return@withContext if (ReleaseUpdateParser.isNewer(current, manifestRelease.tagName)) {
+                UpdateCheckResult.UpdateAvailable(manifestRelease)
+            } else {
+                UpdateCheckResult.UpToDate(current, manifestRelease.versionName)
             }
+        }
+
+        // 2. Fallback to official GitHub Releases API (also returns native `digest: "sha256:..."`)
+        try {
+            val conn = openFollowingRedirects(
+                startUrl = ReleaseUpdateParser.LATEST_RELEASE_API_URL,
+                userAgent = userAgent,
+                accept = "application/vnd.github+json",
+                connectTimeoutMs = 8_000,
+                readTimeoutMs = 8_000,
+                activeConns = null,
+                cancelledCheck = { false },
+            ) ?: return@withContext UpdateCheckResult.Error("网络暂不可达，无法检查更新")
             try {
                 val code = conn.responseCode
                 if (code == 404) {
@@ -86,29 +116,103 @@ object AppUpdateChecker {
                     UpdateCheckResult.UpToDate(current, release.versionName)
                 }
             } finally {
-                conn.disconnect()
+                runCatching { conn.disconnect() }
             }
         } catch (_: Exception) {
             UpdateCheckResult.Error("网络暂不可达，无法检查更新")
         }
     }
 
+    private suspend fun fetchManifestFastest(userAgent: String): AppReleaseInfo? {
+        val candidates = ReleaseUpdateParser.buildManifestCandidates()
+        if (candidates.isEmpty()) return null
+
+        val winner = CompletableDeferred<AppReleaseInfo?>()
+        val remaining = AtomicInteger(candidates.size)
+        val won = AtomicBoolean(false)
+        val activeConns = ConcurrentHashMap.newKeySet<HttpURLConnection>()
+        val raceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+        for (candidate in candidates) {
+            raceScope.launch {
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = openFollowingRedirects(
+                        startUrl = candidate.url,
+                        userAgent = userAgent,
+                        accept = "application/json, text/plain, */*",
+                        connectTimeoutMs = 5_500,
+                        readTimeoutMs = 5_500,
+                        activeConns = activeConns,
+                        cancelledCheck = { won.get() },
+                    )
+                    if (conn != null && !won.get()) {
+                        val code = conn.responseCode
+                        if (code in 200..299) {
+                            val body = conn.inputStream.use { String(it.readBytes(), StandardCharsets.UTF_8) }
+                            val parsed = ReleaseUpdateParser.parseUpdateManifest(body, "android")
+                            if (parsed != null && won.compareAndSet(false, true)) {
+                                winner.complete(parsed)
+                                disconnectAllAsync(activeConns)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Try other nodes silently
+                } finally {
+                    conn?.let {
+                        activeConns.remove(it)
+                        runCatching { it.disconnect() }
+                    }
+                    if (remaining.decrementAndGet() == 0) {
+                        winner.complete(null)
+                    }
+                }
+            }
+        }
+
+        return try {
+            winner.await()
+        } finally {
+            won.set(true)
+            raceScope.cancel()
+            disconnectAllAsync(activeConns)
+        }
+    }
+
+    private data class RaceStreamWinner(
+        val candidate: DownloadCandidate,
+        val conn: HttpURLConnection,
+        val stream: InputStream,
+        val firstChunk: ByteArray,
+        val firstLen: Int,
+        val totalBytes: Long,
+    )
+
     /**
-     * Automatically downloads the release APK to app cache with live progress callbacks,
-     * following GitHub Releases -> objects.githubusercontent.com redirects cleanly.
+     * Automatically races verified China mirrors (with GitHub direct fallback) to first valid PK bytes,
+     * streams the winning connection to cache with live progress, verifies SHA-256 + APK zip integrity,
+     * and automatically fails over to remaining nodes on mid-stream drop or checksum mismatch.
      */
     suspend fun downloadReleaseApk(
         context: Context,
         release: AppReleaseInfo,
-        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
+        onStatus: (String) -> Unit = {},
+        onProgress: (downloadedBytes: Long, totalBytes: Long, sourceLabel: String) -> Unit,
     ): Result<File> = withContext(Dispatchers.IO) {
         val urlStr = release.downloadUrl.trim()
-        if (urlStr.isBlank() || (!urlStr.endsWith(".apk", ignoreCase = true) && !urlStr.contains("/releases/download/", ignoreCase = true))) {
+        val hasDomestic = release.domesticUrls.isNotEmpty()
+        if (!hasDomestic && (urlStr.isBlank() ||
+                (!urlStr.endsWith(".apk", ignoreCase = true) && !urlStr.contains("/releases/download/", ignoreCase = true)))) {
             return@withContext Result.failure(IllegalStateException("该版本未附带直链安装包，请改用浏览器下载"))
         }
 
+        val allCandidates = ReleaseUpdateParser.buildDownloadCandidates(release)
+        if (allCandidates.isEmpty()) {
+            return@withContext Result.failure(IllegalStateException("未找到可用的安装包下载地址"))
+        }
+
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-        // Clean up older cached APKs to keep storage tidy
         updatesDir.listFiles()?.forEach { old ->
             if (old.isFile && (old.name.endsWith(".apk") || old.name.endsWith(".part"))) {
                 runCatching { old.delete() }
@@ -118,89 +222,287 @@ object AppUpdateChecker {
         val safeTag = release.tagName.replace(Regex("""[^A-Za-z0-9._-]"""), "_")
         val partFile = File(updatesDir, "XTU-Net-Guard-$safeTag.apk.part")
         val finalFile = File(updatesDir, "XTU-Net-Guard-$safeTag.apk")
+        val userAgent = "XTU-Net-Guard-Android/${getInstalledVersionName(context)}"
+        val expectedSha256 = ReleaseUpdateParser.normalizeSha256(release.sha256)
 
-        var currentUrl = urlStr
-        var redirects = 0
-        var conn: HttpURLConnection? = null
-        try {
-            while (redirects < 8) {
-                ensureActive()
-                val nextConn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    instanceFollowRedirects = false
-                    connectTimeout = 12_000
-                    readTimeout = 20_000
-                    setRequestProperty("User-Agent", "XTU-Net-Guard-Android/${getInstalledVersionName(context)}")
-                    setRequestProperty("Accept", "application/octet-stream, */*")
+        val remaining = ArrayList(allCandidates)
+        var lastError = "所有加速节点均暂不可达"
+
+        while (remaining.isNotEmpty()) {
+            ensureActive()
+            onStatus(
+                if (remaining.size == allCandidates.size) {
+                    "正在并发优选最快的国内加速节点..."
+                } else {
+                    "正在自动切换备用节点 (${remaining.size} 个可用)..."
                 }
-                val code = nextConn.responseCode
-                if (code in listOf(301, 302, 303, 307, 308)) {
-                    val loc = nextConn.getHeaderField("Location").orEmpty()
-                    nextConn.disconnect()
-                    if (loc.isBlank()) {
-                        return@withContext Result.failure(IllegalStateException("下载跳转地址为空"))
-                    }
-                    currentUrl = URL(URL(currentUrl), loc).toString()
-                    redirects++
-                    continue
-                }
-                conn = nextConn
+            )
+
+            val failedThisRound = ConcurrentHashMap.newKeySet<String>()
+            val winner = raceCandidatesToFirstPkChunk(remaining, userAgent, failedThisRound)
+            if (winner == null) {
+                lastError = "所有加速节点与官方直连均超时或返回异常"
                 break
             }
 
-            val activeConn = conn ?: return@withContext Result.failure(IllegalStateException("下载重定向次数过多"))
-            val code = activeConn.responseCode
-            if (code !in 200..299) {
-                return@withContext Result.failure(IllegalStateException("下载失败 (HTTP $code)"))
-            }
+            // Exclude the winner and any dead nodes discovered in this race from future failover rounds
+            remaining.removeAll { it.url == winner.candidate.url || it.url in failedThisRound }
 
-            val totalBytes = activeConn.contentLengthLong
-            var downloaded = 0L
-            var lastEmitMs = 0L
-            val buffer = ByteArray(16 * 1024)
-            var checkedHeader = false
+            var streamSucceeded = false
+            try {
+                onStatus("已连接：${winner.candidate.label}")
+                runCatching { partFile.delete() }
 
-            activeConn.inputStream.use { input ->
-                FileOutputStream(partFile).use { output ->
-                    while (true) {
-                        ensureActive()
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        if (!checkedHeader) {
-                            checkedHeader = true
-                            // APK files are ZIP archives starting with PK\x03\x04
-                            if (read < 4 || buffer[0] != 0x50.toByte() || buffer[1] != 0x4B.toByte()) {
-                                return@withContext Result.failure(IllegalStateException("下载内容不是有效的 APK 安装包"))
+                val digest = MessageDigest.getInstance("SHA-256")
+                val totalBytes = when {
+                    winner.totalBytes > 0L -> winner.totalBytes
+                    release.sizeBytes > 0L -> release.sizeBytes
+                    else -> -1L
+                }
+                var downloaded = 0L
+                var lastEmitMs = 0L
+                val buffer = ByteArray(16 * 1024)
+
+                winner.stream.use { input ->
+                    FileOutputStream(partFile).use { output ->
+                        output.write(winner.firstChunk, 0, winner.firstLen)
+                        digest.update(winner.firstChunk, 0, winner.firstLen)
+                        downloaded += winner.firstLen
+                        onProgress(downloaded, totalBytes, winner.candidate.label)
+                        lastEmitMs = System.currentTimeMillis()
+
+                        while (true) {
+                            ensureActive()
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                            downloaded += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmitMs >= 80L || (totalBytes > 0 && downloaded >= totalBytes)) {
+                                lastEmitMs = now
+                                onProgress(downloaded, totalBytes, winner.candidate.label)
                             }
                         }
-                        output.write(buffer, 0, read)
-                        downloaded += read
-                        val now = System.currentTimeMillis()
-                        if (now - lastEmitMs >= 80L || (totalBytes > 0 && downloaded >= totalBytes)) {
-                            lastEmitMs = now
-                            onProgress(downloaded, totalBytes)
+                        output.flush()
+                    }
+                }
+
+                if (downloaded < 100_000L || (winner.totalBytes > 0L && downloaded != winner.totalBytes)) {
+                    throw IllegalStateException("安装包下载不完整 (${formatSize(downloaded)})")
+                }
+
+                if (expectedSha256.isNotEmpty()) {
+                    onStatus("正在校验安装包完整性 (SHA-256)...")
+                    val actualSha = digest.digest().joinToString("") { "%02x".format(Locale.US, it) }
+                    if (!actualSha.equals(expectedSha256, ignoreCase = true)) {
+                        throw IllegalStateException("SHA-256 校验未通过，已拦截异常包")
+                    }
+                }
+
+                // Quick ZIP/APK structure check (ensures AndroidManifest.xml exists inside)
+                val validApkZip = runCatching {
+                    ZipFile(partFile).use { zf -> zf.getEntry("AndroidManifest.xml") != null }
+                }.getOrDefault(false)
+                if (!validApkZip) {
+                    throw IllegalStateException("安装包格式校验失败")
+                }
+
+                if (finalFile.exists()) finalFile.delete()
+                if (!partFile.renameTo(finalFile)) {
+                    partFile.copyTo(finalFile, overwrite = true)
+                    partFile.delete()
+                }
+                onProgress(downloaded, if (totalBytes > 0) totalBytes else downloaded, winner.candidate.label)
+                streamSucceeded = true
+                return@withContext Result.success(finalFile)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                runCatching { partFile.delete() }
+                throw e
+            } catch (e: Exception) {
+                runCatching { partFile.delete() }
+                lastError = "${winner.candidate.label}：${e.message ?: "传输中断"}"
+                if (remaining.isNotEmpty()) {
+                    onStatus("${winner.candidate.label} 异常，正在切换备用节点...")
+                }
+            } finally {
+                if (!streamSucceeded) {
+                    runCatching { winner.stream.close() }
+                }
+                runCatching { winner.conn.disconnect() }
+            }
+        }
+
+        Result.failure(IllegalStateException(lastError))
+    }
+
+    private suspend fun raceCandidatesToFirstPkChunk(
+        candidates: List<DownloadCandidate>,
+        userAgent: String,
+        failedUrls: MutableSet<String>,
+    ): RaceStreamWinner? {
+        if (candidates.isEmpty()) return null
+
+        val hasFastNode = candidates.any { it.isDomestic || it.isMirror }
+        val winnerDeferred = CompletableDeferred<RaceStreamWinner?>()
+        val remaining = AtomicInteger(candidates.size)
+        val claimed = AtomicBoolean(false)
+        val activeConns = ConcurrentHashMap.newKeySet<HttpURLConnection>()
+        val raceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+        for (candidate in candidates) {
+            raceScope.launch {
+                var conn: HttpURLConnection? = null
+                var stream: InputStream? = null
+                var wonByMe = false
+                try {
+                    // Give domestic & China mirror nodes a brief 450ms head-start before joining GitHub direct
+                    if (!candidate.isMirror && !candidate.isDomestic && hasFastNode) {
+                        delay(450L)
+                        if (claimed.get()) return@launch
+                    }
+
+                    conn = openFollowingRedirects(
+                        startUrl = candidate.url,
+                        userAgent = userAgent,
+                        accept = "application/octet-stream, */*",
+                        connectTimeoutMs = 7_500,
+                        readTimeoutMs = 15_000,
+                        activeConns = activeConns,
+                        cancelledCheck = { claimed.get() },
+                    )
+                    if (conn == null || claimed.get()) {
+                        if (!claimed.get()) failedUrls.add(candidate.url)
+                        return@launch
+                    }
+
+                    val code = conn.responseCode
+                    if (code !in 200..299) {
+                        failedUrls.add(candidate.url)
+                        return@launch
+                    }
+
+                    val contentLen = conn.contentLengthLong
+                    if (contentLen in 1L..99_999L) {
+                        // Too small to be an APK (e.g. HTML error or redirect splash page)
+                        failedUrls.add(candidate.url)
+                        return@launch
+                    }
+
+                    val input = conn.inputStream
+                    stream = input
+                    val firstChunk = ByteArray(16 * 1024)
+                    var firstRead = 0
+                    while (firstRead < 4) {
+                        val n = input.read(firstChunk, firstRead, firstChunk.size - firstRead)
+                        if (n <= 0) break
+                        firstRead += n
+                    }
+                    // Reject fake HTTP 200 HTML pages (APK must start with PK\x03\x04)
+                    if (firstRead < 4 || firstChunk[0] != 0x50.toByte() || firstChunk[1] != 0x4B.toByte()) {
+                        failedUrls.add(candidate.url)
+                        return@launch
+                    }
+
+                    if (claimed.compareAndSet(false, true)) {
+                        val candidateWinner = RaceStreamWinner(
+                            candidate = candidate,
+                            conn = conn,
+                            stream = input,
+                            firstChunk = firstChunk,
+                            firstLen = firstRead,
+                            totalBytes = contentLen,
+                        )
+                        if (winnerDeferred.complete(candidateWinner)) {
+                            wonByMe = true
+                            activeConns.remove(conn)
+                            // Raise read timeout slightly for steady streaming
+                            runCatching { conn.readTimeout = 20_000 }
+                            disconnectAllAsync(activeConns)
                         }
                     }
-                    output.flush()
+                } catch (_: Exception) {
+                    if (!claimed.get()) failedUrls.add(candidate.url)
+                } finally {
+                    if (!wonByMe) {
+                        runCatching { stream?.close() }
+                        conn?.let {
+                            activeConns.remove(it)
+                            runCatching { it.disconnect() }
+                        }
+                    }
+                    if (remaining.decrementAndGet() == 0) {
+                        winnerDeferred.complete(null)
+                    }
                 }
             }
+        }
 
-            if (downloaded < 100_000L) {
-                partFile.delete()
-                return@withContext Result.failure(IllegalStateException("安装包下载不完整，请重试"))
-            }
-            if (finalFile.exists()) finalFile.delete()
-            if (!partFile.renameTo(finalFile)) {
-                partFile.copyTo(finalFile, overwrite = true)
-                partFile.delete()
-            }
-            onProgress(downloaded, if (totalBytes > 0) totalBytes else downloaded)
-            Result.success(finalFile)
-        } catch (e: Exception) {
-            runCatching { partFile.delete() }
-            Result.failure(e)
+        return try {
+            winnerDeferred.await()
         } finally {
-            runCatching { conn?.disconnect() }
+            claimed.set(true)
+            raceScope.cancel()
+            disconnectAllAsync(activeConns)
+        }
+    }
+
+    private fun openFollowingRedirects(
+        startUrl: String,
+        userAgent: String,
+        accept: String,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+        activeConns: MutableSet<HttpURLConnection>?,
+        cancelledCheck: () -> Boolean,
+    ): HttpURLConnection? {
+        var currentUrl = startUrl
+        var redirects = 0
+        while (redirects < 8) {
+            if (cancelledCheck()) return null
+            val nextConn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                setRequestProperty("User-Agent", userAgent)
+                setRequestProperty("Accept", accept)
+                setRequestProperty("Connection", "close")
+            }
+            activeConns?.add(nextConn)
+            if (cancelledCheck()) {
+                activeConns?.remove(nextConn)
+                runCatching { nextConn.disconnect() }
+                return null
+            }
+
+            val code = nextConn.responseCode
+            if (code in listOf(301, 302, 303, 307, 308)) {
+                val loc = nextConn.getHeaderField("Location").orEmpty()
+                activeConns?.remove(nextConn)
+                runCatching { nextConn.disconnect() }
+                if (loc.isBlank()) return null
+                val resolved = URL(URL(currentUrl), loc).toString()
+                if (!resolved.startsWith("https://", ignoreCase = true) && !resolved.startsWith("http://", ignoreCase = true)) {
+                    return null
+                }
+                currentUrl = resolved
+                redirects++
+                continue
+            }
+            return nextConn
+        }
+        return null
+    }
+
+    private fun disconnectAllAsync(conns: MutableSet<HttpURLConnection>) {
+        if (conns.isEmpty()) return
+        val snapshot = conns.toList()
+        conns.clear()
+        CoroutineScope(Dispatchers.IO).launch {
+            for (c in snapshot) {
+                runCatching { c.disconnect() }
+            }
         }
     }
 
@@ -239,7 +541,8 @@ object AppUpdateChecker {
     }
 
     fun openReleaseDownload(context: Context, release: AppReleaseInfo) {
-        val target = release.downloadUrl.ifBlank { release.htmlUrl }
+        val target = release.domesticUrls.firstOrNull()?.takeIf { it.isNotBlank() }
+            ?: release.downloadUrl.ifBlank { release.htmlUrl }
         runCatching {
             context.startActivity(
                 Intent(Intent.ACTION_VIEW, Uri.parse(target)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

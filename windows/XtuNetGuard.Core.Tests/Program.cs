@@ -135,15 +135,59 @@ Check("Desensitizer masks student ID, password, private IP and MAC", () =>
     AssertEq(true, masked.Contains("172.17.*.*.85"));
 });
 
-Check("ReleaseUpdateParser compares semver and picks Windows zip asset", () =>
+Check("ReleaseUpdateParser compares semver and picks Windows zip asset with SHA-256", () =>
 {
     AssertEq(true, XtuNetGuard.Core.Update.ReleaseUpdateParser.IsNewer("1.0.0", "v1.0.1"));
     AssertEq(true, XtuNetGuard.Core.Update.ReleaseUpdateParser.IsNewer("1.2.2", "v1.2.10"));
     AssertEq(false, XtuNetGuard.Core.Update.ReleaseUpdateParser.IsNewer("1.0.0", "v1.0.0"));
-    var json = """{"tag_name":"v1.1.0","name":"v1.1.0","body":"修复若干问题","html_url":"https://github.com/Darry-cpu/xtu-net-guard/releases/tag/v1.1.0","assets":[{"name":"XTU-Net-Guard-v1.1.0-Windows-x64.zip","browser_download_url":"https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.1.0/win.zip"}]}""";
+    var json = """{"tag_name":"v1.1.0","name":"v1.1.0","body":"修复若干问题","html_url":"https://github.com/Darry-cpu/xtu-net-guard/releases/tag/v1.1.0","assets":[{"name":"XTU-Net-Guard-v1.1.0-Windows-x64.zip","size":1008833,"digest":"sha256:ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789","browser_download_url":"https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.1.0/win.zip"}]}""";
     var info = XtuNetGuard.Core.Update.ReleaseUpdateParser.ParseGithubLatestRelease(json, ".zip")!;
     AssertEq("v1.1.0", info.TagName);
     AssertEq(true, info.DownloadUrl.EndsWith("win.zip"));
+    AssertEq("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", info.Sha256);
+    AssertEq(1008833L, info.SizeBytes);
+});
+
+Check("ReleaseUpdateParser parses update.json manifest, enforces repo URL guardrail, and plans multi-mirror candidates", () =>
+{
+    const string validSha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    var manifest = $$"""
+        {
+          "schemaVersion": 1,
+          "tagName": "v1.0.6",
+          "title": "XTU Net Guard v1.0.6",
+          "notes": "国内多节点加速更新",
+          "htmlUrl": "https://github.com/Darry-cpu/xtu-net-guard/releases/tag/v1.0.6",
+          "mirrorPrefixes": ["https://custom.mirror.example", "https://v6.gh-proxy.org/"],
+          "windows": {
+            "url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.0.6/XTU-Net-Guard-v1.0.6-Windows-x64.zip",
+            "sha256": "{{validSha}}",
+            "sizeBytes": 1024000,
+            "domesticUrls": ["https://cnb.cool/darry/xtu-net-guard/-/releases/download/v1.0.6/win.zip"]
+          }
+        }
+        """;
+    var info = XtuNetGuard.Core.Update.ReleaseUpdateParser.ParseUpdateManifest(manifest, "windows")!;
+    AssertEq("v1.0.6", info.TagName);
+    AssertEq(validSha, info.Sha256);
+    AssertEq(1, info.DomesticUrls!.Count);
+
+    var candidates = XtuNetGuard.Core.Update.ReleaseUpdateParser.BuildDownloadCandidates(info);
+    AssertEq(true, candidates[0].IsDomestic, "Domestic URL should rank first");
+    AssertEq(true, candidates[1].Url.StartsWith("https://custom.mirror.example/https://github.com/"));
+    AssertEq(info.DownloadUrl, candidates[^1].Url, "Direct GitHub fallback should be last");
+    AssertEq(candidates.Select(c => c.Url).Distinct().Count(), candidates.Count, "No duplicate candidate URLs");
+
+    var evil = manifest.Replace("https://github.com/Darry-cpu/xtu-net-guard/releases/download/", "https://evil.example.com/");
+    AssertEq(true, XtuNetGuard.Core.Update.ReleaseUpdateParser.ParseUpdateManifest(evil, "windows") is null, "Evil URL must be rejected");
+
+    var noSha = manifest.Replace(validSha, "");
+    var noShaInfo = XtuNetGuard.Core.Update.ReleaseUpdateParser.ParseUpdateManifest(noSha, "windows")!;
+    AssertEq(0, noShaInfo.DomesticUrls!.Count, "Domestic URLs require valid SHA-256");
+
+    var manifestCandidates = XtuNetGuard.Core.Update.ReleaseUpdateParser.BuildManifestCandidates();
+    AssertEq(true, manifestCandidates.Count >= 2);
+    AssertEq(XtuNetGuard.Core.Update.ReleaseUpdateParser.RawManifestUrl, manifestCandidates[^1].Url);
 });
 
 Console.WriteLine("=== 3. Windows Campus Network Detection Matrix Tests ===");

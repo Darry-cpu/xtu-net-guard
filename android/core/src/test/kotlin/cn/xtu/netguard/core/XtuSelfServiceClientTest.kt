@@ -282,8 +282,8 @@ class XtuSelfServiceClientTest {
               "body": "新增功能 A",
               "html_url": "https://github.com/Darry-cpu/xtu-net-guard/releases/tag/v1.1.0",
               "assets": [
-                {"name": "XTU-Net-Guard-v1.1.0-Windows-x64.zip", "browser_download_url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.1.0/win.zip"},
-                {"name": "XTU-Net-Guard-v1.1.0-Android.apk", "browser_download_url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.1.0/app.apk"}
+                {"name": "XTU-Net-Guard-v1.1.0-Windows-x64.zip", "size": 1008833, "digest": "sha256:9dfbf8a653f29dfbf8a653f29dfbf8a653f29dfbf8a653f29dfbf8a653f29dfb", "browser_download_url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.1.0/win.zip"},
+                {"name": "XTU-Net-Guard-v1.1.0-Android.apk", "size": 1850000, "digest": "sha256:ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789", "browser_download_url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.1.0/app.apk"}
               ]
             }
         """.trimIndent()
@@ -291,5 +291,54 @@ class XtuSelfServiceClientTest {
         assertEquals("v1.1.0", parsed.tagName)
         assertEquals("1.1.0", parsed.versionName)
         assertTrue(parsed.downloadUrl.endsWith("app.apk"))
+        assertEquals("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", parsed.sha256)
+        assertEquals(1850000L, parsed.sizeBytes)
+    }
+
+    @Test
+    fun `update manifest parser enforces canonical url and plans multi-mirror candidates`() {
+        val validSha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val manifest = """
+            {
+              "schemaVersion": 1,
+              "tagName": "v1.0.6",
+              "title": "XTU Net Guard v1.0.6",
+              "notes": "国内多节点加速更新",
+              "htmlUrl": "https://github.com/Darry-cpu/xtu-net-guard/releases/tag/v1.0.6",
+              "mirrorPrefixes": ["https://custom.mirror.example", "https://v6.gh-proxy.org/"],
+              "android": {
+                "url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.0.6/XTU-Net-Guard-v1.0.6-Android.apk",
+                "sha256": "$validSha",
+                "sizeBytes": 1820000,
+                "domesticUrls": ["https://cnb.cool/darry/xtu-net-guard/-/releases/download/v1.0.6/app.apk"]
+              }
+            }
+        """.trimIndent()
+
+        val info = cn.xtu.netguard.core.update.ReleaseUpdateParser.parseUpdateManifest(manifest, "android")!!
+        assertEquals("v1.0.6", info.tagName)
+        assertEquals(validSha, info.sha256)
+        assertEquals(1, info.domesticUrls.size)
+
+        val candidates = cn.xtu.netguard.core.update.ReleaseUpdateParser.buildDownloadCandidates(info)
+        assertTrue(candidates.first().isDomestic)
+        assertTrue(candidates[1].url.startsWith("https://custom.mirror.example/https://github.com/"))
+        assertTrue(candidates.last().url == info.downloadUrl && !candidates.last().isMirror)
+        // Ensure deduplicated mirror entries
+        assertEquals(candidates.map { it.url }.toSet().size, candidates.size)
+
+        // Security guardrail: reject manifest pointing primary url outside official repo
+        val evilManifest = manifest.replace("https://github.com/Darry-cpu/xtu-net-guard/releases/download/", "https://evil.example.com/")
+        assertEquals(null, cn.xtu.netguard.core.update.ReleaseUpdateParser.parseUpdateManifest(evilManifest, "android"))
+
+        // Security guardrail: ignore domesticUrls when sha256 is missing
+        val noShaManifest = manifest.replace(validSha, "")
+        val noShaInfo = cn.xtu.netguard.core.update.ReleaseUpdateParser.parseUpdateManifest(noShaManifest, "android")!!
+        assertTrue(noShaInfo.domesticUrls.isEmpty())
+
+        // Manifest candidates include mirrors + raw GitHub fallback
+        val manifestCandidates = cn.xtu.netguard.core.update.ReleaseUpdateParser.buildManifestCandidates()
+        assertTrue(manifestCandidates.size >= 2)
+        assertEquals(cn.xtu.netguard.core.update.ReleaseUpdateParser.RAW_MANIFEST_URL, manifestCandidates.last().url)
     }
 }

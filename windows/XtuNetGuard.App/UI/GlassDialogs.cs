@@ -560,7 +560,7 @@ public static class GlassDialogs
         var txtProgressDetail = new TextBlock
         {
             Margin = new Thickness(0, 7, 0, 0),
-            Text = "正在连接 GitHub 下载服务器...",
+            Text = "正在准备加速节点...",
             FontSize = 11.5,
             Foreground = Res("XtuTextMuted"),
             TextWrapping = TextWrapping.Wrap
@@ -661,9 +661,9 @@ public static class GlassDialogs
                 progressCard.Visibility = Visibility.Visible;
                 progressCard.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)));
             }
-            txtProgress.Text = $"正在下载 {release.TagName}";
+            txtProgress.Text = "正在优选加速节点...";
             txtPercent.Text = "";
-            txtProgressDetail.Text = "正在连接 GitHub 下载服务器...";
+            txtProgressDetail.Text = "正在并发测速国内加速节点，自动选择最快通道...";
             StartIndeterminateCapsule();
             btnUpdate.IsEnabled = false;
             btnUpdate.Opacity = 0.70;
@@ -674,7 +674,7 @@ public static class GlassDialogs
 
             var (ok, dir, err) = await WindowsUpdateChecker.DownloadAndExtractUpdateAsync(
                 release,
-                (downloaded, total) =>
+                (downloaded, total, sourceLabel) =>
                 {
                     if (ct.IsCancellationRequested) return;
                     try
@@ -688,15 +688,28 @@ public static class GlassDialogs
                                 SetCapsuleProgress(pct);
                                 txtProgress.Text = $"正在下载 {release.TagName}";
                                 txtPercent.Text = $"{pct}%";
-                                txtProgressDetail.Text = $"{WindowsUpdateChecker.FormatSize(downloaded)} / {WindowsUpdateChecker.FormatSize(total)}";
+                                txtProgressDetail.Text = $"{WindowsUpdateChecker.FormatSize(downloaded)} / {WindowsUpdateChecker.FormatSize(total)} · {sourceLabel}";
                                 btnUpdate.Content = $"下载中 {pct}%";
                             }
                             else
                             {
                                 txtProgress.Text = $"正在下载 {release.TagName}";
                                 txtPercent.Text = "";
-                                txtProgressDetail.Text = $"已下载 {WindowsUpdateChecker.FormatSize(downloaded)}";
+                                txtProgressDetail.Text = $"已下载 {WindowsUpdateChecker.FormatSize(downloaded)} · {sourceLabel}";
                             }
+                        });
+                    }
+                    catch { }
+                },
+                statusMsg =>
+                {
+                    if (ct.IsCancellationRequested) return;
+                    try
+                    {
+                        win.Dispatcher.BeginInvoke(() =>
+                        {
+                            if (ct.IsCancellationRequested || !win.IsLoaded) return;
+                            txtProgressDetail.Text = statusMsg;
                         });
                     }
                     catch { }

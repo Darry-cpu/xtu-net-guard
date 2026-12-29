@@ -463,9 +463,9 @@ object GlassDialogHelper {
             } else {
                 setProgressIndeterminateSafe()
             }
-            tvProgress.text = "正在下载 ${release.tagName}"
+            tvProgress.text = "正在优选加速节点..."
             tvPercent.text = ""
-            tvProgressDetail.text = "正在连接 GitHub 下载服务器..."
+            tvProgressDetail.text = "正在并发测速国内加速节点，自动选择最快通道..."
             setActionButtonBusy(true, "下载中...")
             btnSkip.text = "取消"
             tvIgnore.visibility = View.GONE
@@ -473,25 +473,35 @@ object GlassDialogHelper {
 
             downloadJob?.cancel()
             downloadJob = scope.launch {
-                val result = AppUpdateChecker.downloadReleaseApk(context, release) { downloaded, total ->
-                    view.post {
-                        if (!dialog.isShowing) return@post
-                        if (total > 0L) {
-                            val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
-                            // setProgressCompat safely transitions Material 3 LinearProgressIndicator from indeterminate -> determinate!
-                            progressBar.setProgressCompat(pct, true)
-                            tvProgress.text = "正在下载 ${release.tagName}"
-                            tvPercent.text = "$pct%"
-                            tvProgressDetail.text = "${AppUpdateChecker.formatSize(downloaded)} / ${AppUpdateChecker.formatSize(total)}"
-                            btnAction.text = "下载中 $pct%"
-                        } else {
-                            setProgressIndeterminateSafe()
-                            tvProgress.text = "正在下载 ${release.tagName}"
-                            tvPercent.text = ""
-                            tvProgressDetail.text = "已下载 ${AppUpdateChecker.formatSize(downloaded)}"
+                val result = AppUpdateChecker.downloadReleaseApk(
+                    context = context,
+                    release = release,
+                    onStatus = { statusMsg ->
+                        view.post {
+                            if (!dialog.isShowing) return@post
+                            tvProgressDetail.text = statusMsg
                         }
-                    }
-                }
+                    },
+                    onProgress = { downloaded, total, sourceLabel ->
+                        view.post {
+                            if (!dialog.isShowing) return@post
+                            if (total > 0L) {
+                                val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                                // setProgressCompat safely transitions Material 3 LinearProgressIndicator from indeterminate -> determinate!
+                                progressBar.setProgressCompat(pct, true)
+                                tvProgress.text = "正在下载 ${release.tagName}"
+                                tvPercent.text = "$pct%"
+                                tvProgressDetail.text = "${AppUpdateChecker.formatSize(downloaded)} / ${AppUpdateChecker.formatSize(total)} · $sourceLabel"
+                                btnAction.text = "下载中 $pct%"
+                            } else {
+                                setProgressIndeterminateSafe()
+                                tvProgress.text = "正在下载 ${release.tagName}"
+                                tvPercent.text = ""
+                                tvProgressDetail.text = "已下载 ${AppUpdateChecker.formatSize(downloaded)} · $sourceLabel"
+                            }
+                        }
+                    },
+                )
                 if (!dialog.isShowing) return@launch
                 result.onSuccess { apkFile ->
                     downloadedFile = apkFile

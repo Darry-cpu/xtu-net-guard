@@ -1,6 +1,15 @@
 package cn.xtu.netguard.core.update
 
 import org.json.JSONObject
+import java.net.URI
+import java.util.Locale
+
+data class DownloadCandidate(
+    val label: String,
+    val url: String,
+    val isMirror: Boolean,
+    val isDomestic: Boolean = false,
+)
 
 data class AppReleaseInfo(
     val tagName: String,
@@ -10,6 +19,10 @@ data class AppReleaseInfo(
     val htmlUrl: String,
     val downloadUrl: String,
     val publishedAt: String = "",
+    val sha256: String = "",
+    val sizeBytes: Long = -1L,
+    val domesticUrls: List<String> = emptyList(),
+    val mirrorPrefixes: List<String> = emptyList(),
 )
 
 sealed class UpdateCheckResult {
@@ -19,12 +32,33 @@ sealed class UpdateCheckResult {
 }
 
 /**
- * Zero-dependency GitHub Releases update parser & semantic version comparator.
- * Checks `https://api.github.com/repos/Darry-cpu/xtu-net-guard/releases/latest`.
+ * Zero-dependency release update parser, China-direct multi-mirror candidate planner,
+ * and SHA-256 normalizer shared across Android and Windows (1-for-1 parity).
+ *
+ * Primary metadata source: repo-hosted `update.json` (fetched via China mirrors + raw GitHub
+ * to bypass GitHub API's 60 req/hr campus NAT rate limit and allow remote mirror-list updates).
+ * Fallback metadata source: GitHub Releases API (including native `asset.digest` SHA-256).
  */
 object ReleaseUpdateParser {
+    const val RAW_MANIFEST_URL = "https://raw.githubusercontent.com/Darry-cpu/xtu-net-guard/main/update.json"
     const val LATEST_RELEASE_API_URL = "https://api.github.com/repos/Darry-cpu/xtu-net-guard/releases/latest"
     const val RELEASES_PAGE_URL = "https://github.com/Darry-cpu/xtu-net-guard/releases/latest"
+    const val REPO_DOWNLOAD_PREFIX = "https://github.com/Darry-cpu/xtu-net-guard/releases/download/"
+    const val REPO_HTML_PREFIX = "https://github.com/Darry-cpu/xtu-net-guard/"
+
+    /**
+     * Verified China-accessible GitHub proxy mirrors (empirically benchmarked direct from XTU campus WLAN).
+     * Always paired with mandatory SHA-256 verification and automatic failover to sibling mirrors / GitHub direct.
+     */
+    val DEFAULT_MIRROR_PREFIXES: List<String> = listOf(
+        "https://v6.gh-proxy.org/",
+        "https://hk.gh-proxy.com/",
+        "https://edgeone.gh-proxy.org/",
+        "https://gh-proxy.org/",
+        "https://ghproxy.net/",
+    )
+
+    private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")
 
     fun normalizeVersion(raw: String): String =
         raw.trim().removePrefix("v").removePrefix("V").substringBefore("-").trim()
@@ -48,6 +82,149 @@ object ReleaseUpdateParser {
     fun isNewer(currentVersion: String, latestTagOrVersion: String): Boolean =
         compareVersions(currentVersion, latestTagOrVersion) < 0
 
+    fun normalizeSha256(raw: String?): String {
+        val cleaned = raw.orEmpty().trim()
+            .removePrefix("sha256:")
+            .removePrefix("SHA256:")
+            .trim()
+            .lowercase(Locale.US)
+        return if (SHA256_HEX_REGEX.matches(cleaned)) cleaned else ""
+    }
+
+    fun normalizeMirrorPrefix(raw: String?): String? {
+        val s = raw.orEmpty().trim()
+        if (!s.startsWith("https://", ignoreCase = false)) return null
+        if (s.any { it.isWhitespace() || it.code < 0x20 }) return null
+        val host = extractHost(s) ?: return null
+        if (host.equals("github.com", ignoreCase = true) || host.equals("raw.githubusercontent.com", ignoreCase = true)) {
+            return null
+        }
+        return if (s.endsWith("/")) s else "$s/"
+    }
+
+    fun extractHost(url: String): String? = runCatching {
+        URI(url).host?.lowercase(Locale.US)?.takeIf { it.isNotBlank() && it.contains('.') }
+    }.getOrNull()
+
+    fun buildManifestCandidates(extraMirrors: List<String> = emptyList()): List<DownloadCandidate> {
+        val seen = LinkedHashSet<String>()
+        val result = ArrayList<DownloadCandidate>()
+        for (raw in extraMirrors + DEFAULT_MIRROR_PREFIXES) {
+            val prefix = normalizeMirrorPrefix(raw) ?: continue
+            val url = prefix + RAW_MANIFEST_URL
+            if (seen.add(url)) {
+                val host = extractHost(prefix) ?: "mirror"
+                result.add(DownloadCandidate(label = "加速镜像 ($host)", url = url, isMirror = true))
+            }
+        }
+        if (seen.add(RAW_MANIFEST_URL)) {
+            result.add(DownloadCandidate(label = "GitHub 官方源", url = RAW_MANIFEST_URL, isMirror = false))
+        }
+        return result
+    }
+
+    /**
+     * Builds the ordered list of download candidates for an update package:
+     * 1. Verified domestic direct CDN URLs (when configured in update.json with SHA-256)
+     * 2. Accelerated China GitHub mirrors (remote hot-updatable list + built-in defaults)
+     * 3. Canonical GitHub direct URL as final fallback
+     */
+    fun buildDownloadCandidates(release: AppReleaseInfo): List<DownloadCandidate> {
+        val seen = LinkedHashSet<String>()
+        val result = ArrayList<DownloadCandidate>()
+
+        for (raw in release.domesticUrls) {
+            val u = raw.trim()
+            if (u.startsWith("https://") && !u.any { it.isWhitespace() } && seen.add(u)) {
+                val host = extractHost(u) ?: "国内节点"
+                result.add(DownloadCandidate(label = "国内直连 ($host)", url = u, isMirror = false, isDomestic = true))
+            }
+        }
+
+        val canonical = release.downloadUrl.trim()
+        val isGithubAsset = canonical.startsWith("https://github.com/") ||
+            canonical.startsWith("https://objects.githubusercontent.com/")
+        if (isGithubAsset) {
+            val mergedPrefixes = LinkedHashSet<String>()
+            for (p in release.mirrorPrefixes) normalizeMirrorPrefix(p)?.let { mergedPrefixes.add(it) }
+            for (p in DEFAULT_MIRROR_PREFIXES) normalizeMirrorPrefix(p)?.let { mergedPrefixes.add(it) }
+            for (prefix in mergedPrefixes) {
+                val mirrored = prefix + canonical
+                if (seen.add(mirrored)) {
+                    val host = extractHost(prefix) ?: "镜像节点"
+                    result.add(DownloadCandidate(label = "加速节点 ($host)", url = mirrored, isMirror = true))
+                }
+            }
+        }
+
+        if (canonical.startsWith("https://") && seen.add(canonical)) {
+            result.add(DownloadCandidate(label = "GitHub 官方直连", url = canonical, isMirror = false))
+        }
+        return result
+    }
+
+    /**
+     * Parses repo-hosted `update.json` for the target platform (`"android"` or `"windows"`).
+     * Enforces canonical repo prefix on `url` and requires a valid SHA-256 before enabling `domesticUrls`.
+     */
+    fun parseUpdateManifest(jsonRaw: String?, platformKey: String): AppReleaseInfo? {
+        val trimmed = jsonRaw.orEmpty().trim()
+        if (!trimmed.startsWith("{")) return null
+        return try {
+            val root = JSONObject(trimmed)
+            val tag = root.optString("tagName", "").trim()
+            if (tag.isBlank()) return null
+
+            val platformObj = root.optJSONObject(platformKey) ?: return null
+            val downloadUrl = platformObj.optString("url", "").trim()
+            if (!downloadUrl.startsWith(REPO_DOWNLOAD_PREFIX)) return null
+
+            val rawHtmlUrl = root.optString("htmlUrl", "").trim()
+            val htmlUrl = if (rawHtmlUrl.startsWith(REPO_HTML_PREFIX)) rawHtmlUrl else RELEASES_PAGE_URL
+
+            val sha256 = normalizeSha256(platformObj.optString("sha256", ""))
+            val sizeBytes = platformObj.optLong("sizeBytes", -1L).takeIf { it > 0L } ?: -1L
+
+            val mirrors = ArrayList<String>()
+            val mirrorArr = root.optJSONArray("mirrorPrefixes")
+            if (mirrorArr != null) {
+                for (i in 0 until mirrorArr.length()) {
+                    normalizeMirrorPrefix(mirrorArr.optString(i, ""))?.let { mirrors.add(it) }
+                }
+            }
+
+            // Security guardrail: only accept third-party domestic direct URLs when SHA-256 is present.
+            val domesticUrls = ArrayList<String>()
+            if (sha256.isNotEmpty()) {
+                val domArr = platformObj.optJSONArray("domesticUrls")
+                if (domArr != null) {
+                    for (i in 0 until domArr.length()) {
+                        val u = domArr.optString(i, "").trim()
+                        if (u.startsWith("https://") && !u.any { it.isWhitespace() } && extractHost(u) != null) {
+                            domesticUrls.add(u)
+                        }
+                    }
+                }
+            }
+
+            AppReleaseInfo(
+                tagName = tag,
+                versionName = normalizeVersion(tag),
+                title = root.optString("title", "").trim().ifBlank { "XTU Net Guard $tag" },
+                notes = root.optString("notes", "").trim(),
+                htmlUrl = htmlUrl,
+                downloadUrl = downloadUrl,
+                publishedAt = root.optString("publishedAt", "").trim(),
+                sha256 = sha256,
+                sizeBytes = sizeBytes,
+                domesticUrls = domesticUrls,
+                mirrorPrefixes = mirrors,
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun parseGithubLatestRelease(jsonRaw: String, preferredAssetSuffix: String = ".apk"): AppReleaseInfo? {
         val trimmed = jsonRaw.trim()
         if (!trimmed.startsWith("{")) return null
@@ -59,6 +236,8 @@ object ReleaseUpdateParser {
 
             val htmlUrl = root.optString("html_url", "").trim().ifBlank { RELEASES_PAGE_URL }
             var downloadUrl = htmlUrl
+            var sha256 = ""
+            var sizeBytes = -1L
             val assets = root.optJSONArray("assets")
             if (assets != null) {
                 for (i in 0 until assets.length()) {
@@ -67,6 +246,9 @@ object ReleaseUpdateParser {
                     val url = asset.optString("browser_download_url", "").trim()
                     if (name.endsWith(preferredAssetSuffix, ignoreCase = true) && url.startsWith("https://")) {
                         downloadUrl = url
+                        sha256 = normalizeSha256(asset.optString("digest", ""))
+                        val sz = asset.optLong("size", -1L)
+                        if (sz > 0L) sizeBytes = sz
                         break
                     }
                 }
@@ -80,6 +262,8 @@ object ReleaseUpdateParser {
                 htmlUrl = htmlUrl,
                 downloadUrl = downloadUrl,
                 publishedAt = root.optString("published_at", "").trim(),
+                sha256 = sha256,
+                sizeBytes = sizeBytes,
             )
         } catch (_: Exception) {
             null

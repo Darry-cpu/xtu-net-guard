@@ -129,27 +129,28 @@ class MainActivity : AppCompatActivity() {
                 if (!isFinishing && !isDestroyed) {
                     GlassDialogHelper.showOnboardingGuide(this) {
                         app.settings.onboardingCompleted = true
+                        runStartupUpdateCheck()
                     }
                 }
             }, 350L)
         } else {
-            runSilentUpdateCheckIfDue()
+            runStartupUpdateCheck()
         }
     }
 
-    private fun runSilentUpdateCheckIfDue() {
-        if (!AppUpdateChecker.shouldRunSilentAutoCheck(app.settings.lastUpdateCheckMs)) return
+    private fun runStartupUpdateCheck() {
+        if (!AppUpdateChecker.shouldRunStartupCheck()) return
         lifecycleScope.launch {
-            delay(2_000L)
+            delay(1_000L)
             val res = AppUpdateChecker.checkLatestRelease(this@MainActivity)
             if (res is UpdateCheckResult.UpdateAvailable) {
                 app.settings.lastUpdateCheckMs = System.currentTimeMillis()
                 if (res.release.tagName != app.settings.ignoredUpdateTag && !isFinishing && !isDestroyed) {
                     GlassDialogHelper.showUpdateAvailable(
                         context = this@MainActivity,
+                        scope = lifecycleScope,
                         currentVersion = AppUpdateChecker.getInstalledVersionName(this@MainActivity),
                         release = res.release,
-                        onDownload = { AppUpdateChecker.openReleaseDownload(this@MainActivity, res.release) },
                         onIgnoreVersion = { app.settings.ignoredUpdateTag = res.release.tagName },
                     )
                 }

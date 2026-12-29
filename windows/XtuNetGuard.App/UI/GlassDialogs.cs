@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using XtuNetGuard.App.Services;
 using XtuNetGuard.Core.Models;
 using WpfBrush = System.Windows.Media.Brush;
 using WpfButton = System.Windows.Controls.Button;
@@ -11,6 +12,13 @@ using WpfOrientation = System.Windows.Controls.Orientation;
 using WpfHorizontalAlignment = System.Windows.HorizontalAlignment;
 
 namespace XtuNetGuard.App.UI;
+
+public enum UpdateDialogAction
+{
+    Skipped,
+    IgnoreVersion,
+    RestartingToApply
+}
 
 /// <summary>
 /// Liquid-Glass rounded modal dialogs for Windows matching Android GlassDialogHelper:
@@ -387,19 +395,272 @@ public static class GlassDialogs
         win.ShowDialog();
     }
 
-    public static bool ShowUpdateAvailable(Window? owner, string currentVersion, XtuNetGuard.Core.Update.AppReleaseInfo release)
+    /// <summary>
+    /// Modal Liquid-Glass Update Dialog with explicit "跳过" / "不再提示此版本" choices
+    /// and one-click automatic in-app ZIP download, extraction, and seamless restart upgrade.
+    /// </summary>
+    public static UpdateDialogAction ShowUpdateAvailable(
+        Window? owner,
+        string currentVersion,
+        XtuNetGuard.Core.Update.AppReleaseInfo release)
     {
         var cleanNotes = System.Text.RegularExpressions.Regex.Replace(release.Notes ?? "", @"#+\s*", "")
             .Replace("**", "")
             .Trim();
-        if (cleanNotes.Length > 360) cleanNotes = cleanNotes[..360] + "...";
+        if (cleanNotes.Length > 500) cleanNotes = cleanNotes[..500] + "...";
         if (string.IsNullOrWhiteSpace(cleanNotes)) cleanNotes = "包含体验优化与问题修复，建议更新至最新版本。";
 
-        return ShowConfirm(
-            owner,
-            $"发现新版本 {release.TagName}",
-            $"当前版本：v{currentVersion}  →  最新版：{release.TagName}\n\n{cleanNotes}",
-            confirmText: "前往下载更新",
-            cancelText: "忽略此版本");
+        var result = UpdateDialogAction.Skipped;
+        CancellationTokenSource? downloadCts = null;
+        string? extractedDir = null;
+
+        var win = CreateGlassShell(owner, 470, out var sp);
+
+        // Brand Logo
+        try
+        {
+            var logo = new BitmapImage(new Uri("pack://application:,,,/Assets/brand_logo.png", UriKind.Absolute));
+            sp.Children.Add(new System.Windows.Controls.Image
+            {
+                Source = logo,
+                Width = 56,
+                Height = 56,
+                HorizontalAlignment = WpfHorizontalAlignment.Center
+            });
+        }
+        catch { }
+
+        // Version Jump Pill
+        var badge = new Border
+        {
+            Margin = new Thickness(0, 12, 0, 0),
+            HorizontalAlignment = WpfHorizontalAlignment.Center,
+            CornerRadius = new CornerRadius(12),
+            Background = Res("XtuPrimarySoft"),
+            Padding = new Thickness(12, 4, 12, 4)
+        };
+        badge.Child = new TextBlock
+        {
+            Text = $"v{currentVersion}  →  {release.TagName}",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Res("XtuPrimary")
+        };
+        sp.Children.Add(badge);
+
+        sp.Children.Add(new TextBlock
+        {
+            Text = $"发现新版本 {release.TagName}",
+            Margin = new Thickness(0, 10, 0, 0),
+            FontSize = 19,
+            FontWeight = FontWeights.Bold,
+            Foreground = Res("XtuTextPrimary"),
+            TextAlignment = TextAlignment.Center
+        });
+
+        var notesScroll = new ScrollViewer
+        {
+            Margin = new Thickness(0, 12, 0, 0),
+            MaxHeight = 165,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+        notesScroll.Content = new TextBlock
+        {
+            Text = cleanNotes,
+            FontSize = 13,
+            LineHeight = 20.5,
+            Foreground = Res("XtuTextSecondary"),
+            TextWrapping = TextWrapping.Wrap
+        };
+        sp.Children.Add(notesScroll);
+
+        // Live download progress area (hidden until user clicks update)
+        var progressPanel = new StackPanel
+        {
+            Margin = new Thickness(0, 14, 0, 0),
+            Visibility = Visibility.Collapsed
+        };
+        var txtProgress = new TextBlock
+        {
+            Text = "正在连接 GitHub 下载更新...",
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Res("XtuPrimary"),
+            TextWrapping = TextWrapping.Wrap
+        };
+        var progressBar = new System.Windows.Controls.ProgressBar
+        {
+            Margin = new Thickness(0, 8, 0, 0),
+            Height = 7,
+            Minimum = 0,
+            Maximum = 100,
+            IsIndeterminate = true,
+            Foreground = Res("XtuPrimary"),
+            Background = Res("XtuPrimarySoft"),
+            BorderThickness = new Thickness(0)
+        };
+        progressPanel.Children.Add(txtProgress);
+        progressPanel.Children.Add(progressBar);
+        sp.Children.Add(progressPanel);
+
+        // Primary & Skip buttons
+        var row = new Grid { Margin = new Thickness(0, 20, 0, 0) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
+
+        var btnSkip = CreatePillButton("跳过", primary: false);
+        var btnUpdate = CreatePillButton("立即下载更新", primary: true);
+        Grid.SetColumn(btnSkip, 0);
+        Grid.SetColumn(btnUpdate, 2);
+        row.Children.Add(btnSkip);
+        row.Children.Add(btnUpdate);
+        sp.Children.Add(row);
+
+        // Bottom links: 不再提示此版本 & 浏览器下载
+        var footer = new StackPanel
+        {
+            Orientation = WpfOrientation.Horizontal,
+            HorizontalAlignment = WpfHorizontalAlignment.Center,
+            Margin = new Thickness(0, 10, 0, 0)
+        };
+        var btnIgnore = new WpfButton
+        {
+            Content = "不再提示此版本",
+            Background = System.Windows.Media.Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Foreground = Res("XtuTextSecondary"),
+            FontSize = 12,
+            Padding = new Thickness(10, 4, 10, 4),
+            Cursor = System.Windows.Input.Cursors.Hand
+        };
+        var btnBrowser = new WpfButton
+        {
+            Content = "改用浏览器下载",
+            Background = System.Windows.Media.Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Foreground = Res("XtuPrimary"),
+            FontSize = 12,
+            Padding = new Thickness(10, 4, 10, 4),
+            Cursor = System.Windows.Input.Cursors.Hand,
+            Visibility = Visibility.Collapsed
+        };
+        footer.Children.Add(btnIgnore);
+        footer.Children.Add(btnBrowser);
+        sp.Children.Add(footer);
+
+        async void StartDownload()
+        {
+            if (!string.IsNullOrWhiteSpace(extractedDir))
+            {
+                ApplyDownloaded();
+                return;
+            }
+
+            downloadCts?.Cancel();
+            downloadCts = new CancellationTokenSource();
+            var ct = downloadCts.Token;
+
+            progressPanel.Visibility = Visibility.Visible;
+            progressBar.IsIndeterminate = true;
+            progressBar.Value = 0;
+            txtProgress.Text = $"正在连接 GitHub 下载 {release.TagName}...";
+            btnUpdate.IsEnabled = false;
+            btnUpdate.Content = "下载中...";
+            btnSkip.Content = "取消下载";
+            btnIgnore.Visibility = Visibility.Collapsed;
+            btnBrowser.Visibility = Visibility.Visible;
+
+            var (ok, dir, err) = await WindowsUpdateChecker.DownloadAndExtractUpdateAsync(
+                release,
+                (downloaded, total) => win.Dispatcher.Invoke(() =>
+                {
+                    if (total > 0)
+                    {
+                        var pct = (int)Math.Clamp(downloaded * 100L / total, 0, 100);
+                        progressBar.IsIndeterminate = false;
+                        progressBar.Value = pct;
+                        txtProgress.Text = $"正在下载 {release.TagName} · {WindowsUpdateChecker.FormatSize(downloaded)} / {WindowsUpdateChecker.FormatSize(total)} ({pct}%)";
+                    }
+                    else
+                    {
+                        progressBar.IsIndeterminate = true;
+                        txtProgress.Text = $"正在下载 {release.TagName} · 已下载 {WindowsUpdateChecker.FormatSize(downloaded)}";
+                    }
+                }),
+                ct);
+
+            if (ct.IsCancellationRequested || !win.IsLoaded) return;
+
+            if (ok)
+            {
+                extractedDir = dir;
+                progressBar.IsIndeterminate = false;
+                progressBar.Value = 100;
+                txtProgress.Text = "下载并解压完成，正在自动替换并重启新版本...";
+                ApplyDownloaded();
+            }
+            else
+            {
+                progressBar.IsIndeterminate = false;
+                txtProgress.Text = $"{err}（可重试或改用浏览器下载）";
+                btnUpdate.IsEnabled = true;
+                btnUpdate.Content = "重试下载";
+                btnSkip.Content = "跳过";
+                btnIgnore.Visibility = Visibility.Visible;
+                btnBrowser.Visibility = Visibility.Visible;
+            }
+        }
+
+        void ApplyDownloaded()
+        {
+            if (string.IsNullOrWhiteSpace(extractedDir)) return;
+            var outcome = WindowsUpdateChecker.ApplyExtractedUpdate(extractedDir);
+            if (outcome == WindowsUpdateApplyOutcome.RestartingToApply)
+            {
+                result = UpdateDialogAction.RestartingToApply;
+                win.Close();
+            }
+            else if (outcome == WindowsUpdateApplyOutcome.OpenedExtractedFolder)
+            {
+                txtProgress.Text = "已下载并解压，已为您打开新版本文件夹，请直接运行新程序。";
+                btnUpdate.IsEnabled = true;
+                btnUpdate.Content = "再次打开文件夹";
+                btnSkip.Content = "关闭";
+            }
+            else
+            {
+                txtProgress.Text = "自动替换失败，请点击下方浏览器下载手动更新。";
+                btnUpdate.IsEnabled = true;
+                btnUpdate.Content = "重试";
+                btnSkip.Content = "跳过";
+                btnBrowser.Visibility = Visibility.Visible;
+            }
+        }
+
+        btnUpdate.Click += (_, _) => StartDownload();
+        btnSkip.Click += (_, _) =>
+        {
+            downloadCts?.Cancel();
+            result = UpdateDialogAction.Skipped;
+            win.Close();
+        };
+        btnIgnore.Click += (_, _) =>
+        {
+            downloadCts?.Cancel();
+            result = UpdateDialogAction.IgnoreVersion;
+            win.Close();
+        };
+        btnBrowser.Click += (_, _) =>
+        {
+            downloadCts?.Cancel();
+            WindowsUpdateChecker.OpenReleasePage(release);
+            result = UpdateDialogAction.Skipped;
+            win.Close();
+        };
+        win.Closed += (_, _) => downloadCts?.Cancel();
+
+        win.ShowDialog();
+        return result;
     }
 }

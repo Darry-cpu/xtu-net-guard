@@ -20,8 +20,8 @@ android {
         applicationId = "cn.xtu.netguard"
         minSdk = 26
         targetSdk = 35
-        versionCode = 102
-        versionName = "1.0.2"
+        versionCode = 103
+        versionName = "1.0.3"
         resourceConfigurations += listOf("zh", "en")
     }
 

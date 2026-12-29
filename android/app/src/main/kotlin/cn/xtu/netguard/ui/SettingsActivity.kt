@@ -188,9 +188,9 @@ class SettingsActivity : AppCompatActivity() {
                         tvVersionSub.text = "发现新版本 ${res.release.tagName}（当前 v$installedVer）"
                         GlassDialogHelper.showUpdateAvailable(
                             context = this@SettingsActivity,
+                            scope = lifecycleScope,
                             currentVersion = installedVer,
                             release = res.release,
-                            onDownload = { AppUpdateChecker.openReleaseDownload(this@SettingsActivity, res.release) },
                             onIgnoreVersion = { app.settings.ignoredUpdateTag = res.release.tagName },
                         )
                     }

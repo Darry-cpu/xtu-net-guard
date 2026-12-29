@@ -23,6 +23,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _uiTimer;
     private Forms.NotifyIcon? _trayIcon;
     private CancellationTokenSource? _kickCountdownCts;
+    private AppReleaseInfo? _pendingModalUpdate;
     private int _currentTab = 0;
     private bool _exiting;
 
@@ -59,18 +60,13 @@ public partial class MainWindow : Window
                 GlassDialogs.ShowOnboardingGuide(this);
                 _app.Settings.Update(s => s.OnboardingCompleted = true);
             }
-            else
-            {
-                _ = RunSilentUpdateCheckIfDueAsync(startMinimized);
-            }
+            _ = RunStartupUpdateCheckAsync(startMinimized);
         };
     }
 
-    private async Task RunSilentUpdateCheckIfDueAsync(bool startMinimized)
+    private async Task RunStartupUpdateCheckAsync(bool startMinimized)
     {
-        if (!WindowsUpdateChecker.ShouldRunSilentAutoCheck(_app.Settings.Current.LastUpdateCheckEpochMs))
-            return;
-        await Task.Delay(2500);
+        await Task.Delay(1200);
         var res = await WindowsUpdateChecker.CheckLatestReleaseAsync();
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (res.Status == UpdateCheckStatus.UpdateAvailable && res.Release is not null)
@@ -81,20 +77,31 @@ public partial class MainWindow : Window
             {
                 if (startMinimized || !IsVisible)
                 {
-                    _trayIcon?.ShowBalloonTip(4000, $"发现新版本 {res.Release.TagName}", "打开主界面「设置 → 检查新版本」即可前往下载更新", Forms.ToolTipIcon.Info);
+                    _pendingModalUpdate = res.Release;
+                    _trayIcon?.ShowBalloonTip(4000, $"发现新版本 {res.Release.TagName}", "双击托盘打开主界面即可一键自动下载更新", Forms.ToolTipIcon.Info);
                 }
                 else
                 {
-                    if (GlassDialogs.ShowUpdateAvailable(this, WindowsUpdateChecker.CurrentVersion, res.Release))
-                        WindowsUpdateChecker.OpenReleasePage(res.Release);
-                    else
-                        _app.Settings.Update(s => s.IgnoredUpdateTag = res.Release.TagName);
+                    PresentUpdateModal(res.Release);
                 }
             });
         }
         else if (res.Status == UpdateCheckStatus.UpToDate)
         {
             _app.Settings.Update(s => s.LastUpdateCheckEpochMs = nowMs);
+        }
+    }
+
+    private void PresentUpdateModal(AppReleaseInfo release)
+    {
+        var action = GlassDialogs.ShowUpdateAvailable(this, WindowsUpdateChecker.CurrentVersion, release);
+        if (action == UpdateDialogAction.IgnoreVersion)
+        {
+            _app.Settings.Update(s => s.IgnoredUpdateTag = release.TagName);
+        }
+        else if (action == UpdateDialogAction.RestartingToApply)
+        {
+            ExitApplication();
         }
     }
 
@@ -127,6 +134,12 @@ public partial class MainWindow : Window
         Show();
         WindowState = WindowState.Normal;
         Activate();
+        if (_pendingModalUpdate is not null)
+        {
+            var rel = _pendingModalUpdate;
+            _pendingModalUpdate = null;
+            PresentUpdateModal(rel);
+        }
     }
 
     private void ExitApplication()
@@ -595,10 +608,7 @@ public partial class MainWindow : Window
             if (res.Status == UpdateCheckStatus.UpdateAvailable && res.Release is not null)
             {
                 _app.Settings.Update(s => s.LastUpdateCheckEpochMs = nowMs);
-                if (GlassDialogs.ShowUpdateAvailable(this, WindowsUpdateChecker.CurrentVersion, res.Release))
-                    WindowsUpdateChecker.OpenReleasePage(res.Release);
-                else
-                    _app.Settings.Update(s => s.IgnoredUpdateTag = res.Release.TagName);
+                PresentUpdateModal(res.Release);
             }
             else if (res.Status == UpdateCheckStatus.UpToDate)
             {

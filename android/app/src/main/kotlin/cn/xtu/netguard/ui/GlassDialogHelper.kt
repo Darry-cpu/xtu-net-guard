@@ -6,12 +6,21 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.widget.ImageView
+import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
+import androidx.lifecycle.LifecycleCoroutineScope
 import cn.xtu.netguard.R
+import cn.xtu.netguard.service.ApkInstallOutcome
+import cn.xtu.netguard.service.AppUpdateChecker
 import com.google.android.material.button.MaterialButton
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * Miuix / Liquid-Glass style rounded modal dialog replacing default square AlertDialogs.
@@ -344,33 +353,148 @@ object GlassDialogHelper {
     }
 
     /**
-     * Liquid-Glass update available dialog showing version jump, release notes,
-     * and one-tap redirect to GitHub Releases.
+     * Non-dismissible (modal) Liquid-Glass Update Dialog with explicit "跳过" / "不再提示此版本" actions
+     * and one-tap automatic in-app APK download + native installer launch.
      */
     fun showUpdateAvailable(
         context: Context,
+        scope: LifecycleCoroutineScope,
         currentVersion: String,
         release: cn.xtu.netguard.core.update.AppReleaseInfo,
-        onDownload: () -> Unit,
         onIgnoreVersion: () -> Unit,
     ) {
+        val dialog = Dialog(context)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val view = LayoutInflater.from(context).inflate(R.layout.dialog_glass_update, null)
+        dialog.setContentView(view)
+        // Force explicit choice: cannot dismiss accidentally by tapping outside or back gesture
+        dialog.setCancelable(false)
+        dialog.setCanceledOnTouchOutside(false)
+
         val cleanNotes = release.notes
             .replace(Regex("""#+\s*"""), "")
             .replace("**", "")
             .trim()
-            .take(360)
+            .take(500)
             .ifBlank { "包含体验优化与问题修复，建议更新至最新版本。" }
-        val message = "当前版本：v$currentVersion  →  最新版：${release.tagName}\n\n$cleanNotes"
 
-        showConfirm(
-            context = context,
-            title = "发现新版本 ${release.tagName}",
-            message = message,
-            confirmText = "前往下载更新",
-            cancelText = "忽略此版本",
-            iconRes = R.drawable.ic_brand_logo,
-            onConfirm = onDownload,
-            onCancel = onIgnoreVersion,
-        )
+        view.findViewById<TextView>(R.id.tvUpdateVersionBadge).text = "v$currentVersion  →  ${release.tagName}"
+        view.findViewById<TextView>(R.id.tvUpdateTitle).text = "发现新版本 ${release.tagName}"
+        view.findViewById<TextView>(R.id.tvUpdateNotes).text = cleanNotes
+
+        val panelProgress = view.findViewById<View>(R.id.panelUpdateProgress)
+        val tvProgress = view.findViewById<TextView>(R.id.tvUpdateProgressStatus)
+        val progressBar = view.findViewById<ProgressBar>(R.id.progressUpdateDownload)
+        val btnSkip = view.findViewById<MaterialButton>(R.id.btnUpdateSkip)
+        val btnAction = view.findViewById<MaterialButton>(R.id.btnUpdateAction)
+        val tvIgnore = view.findViewById<TextView>(R.id.tvUpdateIgnoreVersion)
+        val tvBrowser = view.findViewById<TextView>(R.id.tvUpdateBrowserFallback)
+
+        var downloadJob: Job? = null
+        var downloadedFile: File? = null
+
+        fun triggerInstall(apkFile: File) {
+            when (AppUpdateChecker.installDownloadedApk(context, apkFile)) {
+                ApkInstallOutcome.LAUNCHED_INSTALLER -> {
+                    tvProgress.text = "安装包已就绪，正在呼出系统安装器..."
+                    btnAction.isEnabled = true
+                    btnAction.text = "重新呼出安装"
+                    btnSkip.text = "关闭"
+                }
+                ApkInstallOutcome.NEED_INSTALL_PERMISSION -> {
+                    tvProgress.text = "请在系统设置中允许「安装未知应用」，返回后点下方按钮即可安装"
+                    btnAction.isEnabled = true
+                    btnAction.text = "已授权，立即安装"
+                    btnSkip.text = "关闭"
+                    Toast.makeText(context, "请开启「允许来自此来源的应用」后返回点击安装", Toast.LENGTH_LONG).show()
+                }
+                ApkInstallOutcome.FAILED -> {
+                    tvProgress.text = "无法呼出系统安装器，请尝试浏览器下载"
+                    tvBrowser.visibility = View.VISIBLE
+                    btnAction.isEnabled = true
+                    btnAction.text = "重试安装"
+                    btnSkip.text = "跳过"
+                }
+            }
+        }
+
+        fun startAutoDownload() {
+            downloadedFile?.takeIf { it.exists() }?.let {
+                triggerInstall(it)
+                return
+            }
+
+            panelProgress.visibility = View.VISIBLE
+            tvProgress.text = "正在连接 GitHub 下载 ${release.tagName}..."
+            progressBar.isIndeterminate = true
+            progressBar.progress = 0
+            btnAction.isEnabled = false
+            btnAction.text = "下载中..."
+            btnSkip.text = "取消下载"
+            tvIgnore.visibility = View.GONE
+            tvBrowser.visibility = View.VISIBLE
+
+            downloadJob?.cancel()
+            downloadJob = scope.launch {
+                val result = AppUpdateChecker.downloadReleaseApk(context, release) { downloaded, total ->
+                    view.post {
+                        if (!dialog.isShowing) return@post
+                        if (total > 0L) {
+                            val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                            progressBar.isIndeterminate = false
+                            progressBar.progress = pct
+                            tvProgress.text = "正在下载 ${release.tagName} · ${AppUpdateChecker.formatSize(downloaded)} / ${AppUpdateChecker.formatSize(total)} ($pct%)"
+                        } else {
+                            progressBar.isIndeterminate = true
+                            tvProgress.text = "正在下载 ${release.tagName} · 已下载 ${AppUpdateChecker.formatSize(downloaded)}"
+                        }
+                    }
+                }
+                if (!dialog.isShowing) return@launch
+                result.onSuccess { apkFile ->
+                    downloadedFile = apkFile
+                    progressBar.isIndeterminate = false
+                    progressBar.progress = 100
+                    triggerInstall(apkFile)
+                }.onFailure { err ->
+                    progressBar.isIndeterminate = false
+                    tvProgress.text = "下载未完成：${err.message ?: "网络连接超时"}，可重试或点击下方浏览器下载"
+                    btnAction.isEnabled = true
+                    btnAction.text = "重试下载"
+                    btnSkip.text = "跳过"
+                    tvIgnore.visibility = View.VISIBLE
+                    tvBrowser.visibility = View.VISIBLE
+                }
+            }
+        }
+
+        btnAction.setOnClickListener { startAutoDownload() }
+        btnSkip.setOnClickListener {
+            downloadJob?.cancel()
+            dialog.dismiss()
+        }
+        tvIgnore.setOnClickListener {
+            downloadJob?.cancel()
+            onIgnoreVersion()
+            dialog.dismiss()
+        }
+        tvBrowser.setOnClickListener {
+            downloadJob?.cancel()
+            AppUpdateChecker.openReleaseDownload(context, release)
+            dialog.dismiss()
+        }
+        dialog.setOnDismissListener { downloadJob?.cancel() }
+
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.CENTER)
+            setWindowAnimations(R.style.XtuGlassDialogAnim)
+            val dm = context.resources.displayMetrics
+            val maxPx = (440 * dm.density).toInt()
+            val widthPx = ((dm.widthPixels * 0.90f).toInt()).coerceAtMost(maxPx)
+            setLayout(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.55f)
+        }
+        dialog.show()
     }
 }

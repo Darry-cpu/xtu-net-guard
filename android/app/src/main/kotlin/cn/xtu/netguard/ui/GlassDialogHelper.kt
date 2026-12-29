@@ -11,7 +11,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.widget.ImageView
-import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.lifecycle.LifecycleCoroutineScope
@@ -19,6 +18,7 @@ import cn.xtu.netguard.R
 import cn.xtu.netguard.service.ApkInstallOutcome
 import cn.xtu.netguard.service.AppUpdateChecker
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.File
@@ -395,7 +395,9 @@ object GlassDialogHelper {
 
         val panelProgress = view.findViewById<View>(R.id.panelUpdateProgress)
         val tvProgress = view.findViewById<TextView>(R.id.tvUpdateProgressStatus)
-        val progressBar = view.findViewById<ProgressBar>(R.id.progressUpdateDownload)
+        val tvPercent = view.findViewById<TextView>(R.id.tvUpdateProgressPercent)
+        val tvProgressDetail = view.findViewById<TextView>(R.id.tvUpdateProgressDetail)
+        val progressBar = view.findViewById<LinearProgressIndicator>(R.id.progressUpdateDownload)
         val btnSkip = view.findViewById<MaterialButton>(R.id.btnUpdateSkip)
         val btnAction = view.findViewById<MaterialButton>(R.id.btnUpdateAction)
         val tvIgnore = view.findViewById<TextView>(R.id.tvUpdateIgnoreVersion)
@@ -404,26 +406,35 @@ object GlassDialogHelper {
         var downloadJob: Job? = null
         var downloadedFile: File? = null
 
+        fun setActionButtonBusy(busy: Boolean, label: String) {
+            btnAction.isEnabled = !busy
+            btnAction.text = label
+            btnAction.animate().alpha(if (busy) 0.68f else 1f).setDuration(180L).start()
+        }
+
         fun triggerInstall(apkFile: File) {
             when (AppUpdateChecker.installDownloadedApk(context, apkFile)) {
                 ApkInstallOutcome.LAUNCHED_INSTALLER -> {
-                    tvProgress.text = "安装包已就绪，正在呼出系统安装器..."
-                    btnAction.isEnabled = true
-                    btnAction.text = "重新安装"
+                    tvProgress.text = "安装包已就绪"
+                    tvPercent.text = "100%"
+                    tvProgressDetail.text = "正在呼出系统安装器，请确认安装"
+                    setActionButtonBusy(false, "重新安装")
                     btnSkip.text = "关闭"
                 }
                 ApkInstallOutcome.NEED_INSTALL_PERMISSION -> {
-                    tvProgress.text = "请在系统设置中允许「安装未知应用」，返回后点下方按钮即可安装"
-                    btnAction.isEnabled = true
-                    btnAction.text = "立即安装"
+                    tvProgress.text = "需要安装授权"
+                    tvPercent.text = "100%"
+                    tvProgressDetail.text = "请在系统设置中允许「安装未知应用」，返回后点击「立即安装」"
+                    setActionButtonBusy(false, "立即安装")
                     btnSkip.text = "关闭"
                     Toast.makeText(context, "请开启「允许来自此来源的应用」后返回点击安装", Toast.LENGTH_LONG).show()
                 }
                 ApkInstallOutcome.FAILED -> {
-                    tvProgress.text = "无法呼出系统安装器，请尝试浏览器下载"
+                    tvProgress.text = "无法呼出安装器"
+                    tvPercent.text = ""
+                    tvProgressDetail.text = "可点击下方「改用浏览器下载」手动安装"
                     tvBrowser.visibility = View.VISIBLE
-                    btnAction.isEnabled = true
-                    btnAction.text = "重试安装"
+                    setActionButtonBusy(false, "重试安装")
                     btnSkip.text = "跳过"
                 }
             }
@@ -435,12 +446,16 @@ object GlassDialogHelper {
                 return
             }
 
-            panelProgress.visibility = View.VISIBLE
-            tvProgress.text = "正在连接 GitHub 下载 ${release.tagName}..."
+            if (panelProgress.visibility != View.VISIBLE) {
+                panelProgress.alpha = 0f
+                panelProgress.visibility = View.VISIBLE
+                panelProgress.animate().alpha(1f).setDuration(220L).start()
+            }
+            tvProgress.text = "正在下载 ${release.tagName}"
+            tvPercent.text = ""
+            tvProgressDetail.text = "正在连接 GitHub 下载服务器..."
             progressBar.isIndeterminate = true
-            progressBar.progress = 0
-            btnAction.isEnabled = false
-            btnAction.text = "下载中..."
+            setActionButtonBusy(true, "下载中...")
             btnSkip.text = "取消"
             tvIgnore.visibility = View.GONE
             tvBrowser.visibility = View.VISIBLE
@@ -452,12 +467,19 @@ object GlassDialogHelper {
                         if (!dialog.isShowing) return@post
                         if (total > 0L) {
                             val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
-                            progressBar.isIndeterminate = false
-                            progressBar.progress = pct
-                            tvProgress.text = "正在下载 ${release.tagName} · ${AppUpdateChecker.formatSize(downloaded)} / ${AppUpdateChecker.formatSize(total)} ($pct%)"
+                            if (progressBar.isIndeterminate) {
+                                progressBar.isIndeterminate = false
+                            }
+                            progressBar.setProgressCompat(pct, true)
+                            tvProgress.text = "正在下载 ${release.tagName}"
+                            tvPercent.text = "$pct%"
+                            tvProgressDetail.text = "${AppUpdateChecker.formatSize(downloaded)} / ${AppUpdateChecker.formatSize(total)}"
+                            btnAction.text = "下载中 $pct%"
                         } else {
                             progressBar.isIndeterminate = true
-                            tvProgress.text = "正在下载 ${release.tagName} · 已下载 ${AppUpdateChecker.formatSize(downloaded)}"
+                            tvProgress.text = "正在下载 ${release.tagName}"
+                            tvPercent.text = ""
+                            tvProgressDetail.text = "已下载 ${AppUpdateChecker.formatSize(downloaded)}"
                         }
                     }
                 }
@@ -465,13 +487,15 @@ object GlassDialogHelper {
                 result.onSuccess { apkFile ->
                     downloadedFile = apkFile
                     progressBar.isIndeterminate = false
-                    progressBar.progress = 100
+                    progressBar.setProgressCompat(100, true)
                     triggerInstall(apkFile)
                 }.onFailure { err ->
                     progressBar.isIndeterminate = false
-                    tvProgress.text = "下载未完成：${err.message ?: "网络连接超时"}，可重试或点下方浏览器下载"
-                    btnAction.isEnabled = true
-                    btnAction.text = "重试下载"
+                    progressBar.setProgressCompat(0, false)
+                    tvProgress.text = "下载未完成"
+                    tvPercent.text = ""
+                    tvProgressDetail.text = "${err.message ?: "网络连接超时"}，可重试或改用浏览器下载"
+                    setActionButtonBusy(false, "重试下载")
                     btnSkip.text = "跳过"
                     tvIgnore.visibility = View.VISIBLE
                     tvBrowser.visibility = View.VISIBLE
@@ -522,6 +546,7 @@ object GlassDialogHelper {
             }
             .filter { it.isNotBlank() }
         val joined = lines.joinToString("\n").trim()
-        return joined.ifBlank { "包含体验优化与问题修复，建议更新至最新版本。" }.take(460)
+        if (joined.isBlank()) return "包含体验优化与问题修复，建议更新至最新版本。"
+        return if (joined.length > 1200) joined.take(1200).trimEnd() + "…" else joined
     }
 }

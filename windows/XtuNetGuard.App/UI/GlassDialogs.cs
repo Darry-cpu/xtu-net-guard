@@ -95,7 +95,7 @@ public static class GlassDialogs
         };
         var template = new ControlTemplate(typeof(WpfButton));
         var borderFactory = new FrameworkElementFactory(typeof(Border));
-        borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(20));
+        borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(22));
         borderFactory.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Background") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
         borderFactory.SetBinding(Border.PaddingProperty, new System.Windows.Data.Binding("Padding") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
         var cpFactory = new FrameworkElementFactory(typeof(ContentPresenter));
@@ -424,7 +424,7 @@ public static class GlassDialogs
             .Select(l => l.Replace("**", "").Replace("`", "").Trim())
             .Where(l => !string.IsNullOrWhiteSpace(l));
         var cleanNotes = string.Join("\n", cleanLines);
-        if (cleanNotes.Length > 480) cleanNotes = cleanNotes[..480] + "...";
+        if (cleanNotes.Length > 1200) cleanNotes = cleanNotes[..1200].TrimEnd() + "…";
         if (string.IsNullOrWhiteSpace(cleanNotes)) cleanNotes = "包含体验优化与问题修复，建议更新至最新版本。";
 
         var result = UpdateDialogAction.Skipped;
@@ -503,52 +503,115 @@ public static class GlassDialogs
         notesCard.Child = notesScroll;
         sp.Children.Add(notesCard);
 
-        // Live download progress area (hidden until user clicks update)
-        var progressPanel = new StackPanel
+        // Liquid-Glass Frosted Download Progress Card (matches Android M3 capsule progress 1-for-1!)
+        var progressCard = new Border
         {
-            Margin = new Thickness(0, 14, 0, 0),
+            Margin = new Thickness(0, 12, 0, 0),
+            CornerRadius = new CornerRadius(14),
+            Background = Res("XtuCardElevated"),
+            BorderBrush = Res("XtuStroke"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(14, 12, 14, 12),
             Visibility = Visibility.Collapsed
         };
+        var progressPanel = new StackPanel();
+        var progHeader = new Grid();
         var txtProgress = new TextBlock
         {
-            Text = "正在连接 GitHub 下载更新...",
-            FontSize = 12.5,
+            Text = $"正在下载 {release.TagName}",
+            FontSize = 13,
             FontWeight = FontWeights.SemiBold,
-            Foreground = Res("XtuPrimary"),
+            Foreground = Res("XtuTextPrimary")
+        };
+        var txtPercent = new TextBlock
+        {
+            Text = "",
+            HorizontalAlignment = WpfHorizontalAlignment.Right,
+            FontSize = 13,
+            FontWeight = FontWeights.Bold,
+            Foreground = Res("XtuPrimary")
+        };
+        progHeader.Children.Add(txtProgress);
+        progHeader.Children.Add(txtPercent);
+
+        // True full-pill rounded capsule track + smoothly gliding pill fill
+        var trackBorder = new Border
+        {
+            Margin = new Thickness(0, 10, 0, 0),
+            Height = 8,
+            CornerRadius = new CornerRadius(4),
+            Background = Res("XtuPrimarySoft"),
+            ClipToBounds = true
+        };
+        var fillCanvas = new Grid();
+        var fillPill = new Border
+        {
+            Height = 8,
+            Width = 0,
+            HorizontalAlignment = WpfHorizontalAlignment.Left,
+            CornerRadius = new CornerRadius(4),
+            Background = Res("XtuPrimary")
+        };
+        var pulseTransform = new TranslateTransform(0, 0);
+        fillPill.RenderTransform = pulseTransform;
+        fillCanvas.Children.Add(fillPill);
+        trackBorder.Child = fillCanvas;
+
+        var txtProgressDetail = new TextBlock
+        {
+            Margin = new Thickness(0, 7, 0, 0),
+            Text = "正在连接 GitHub 下载服务器...",
+            FontSize = 11.5,
+            Foreground = Res("XtuTextMuted"),
             TextWrapping = TextWrapping.Wrap
         };
-        var progressBar = new System.Windows.Controls.ProgressBar
-        {
-            Margin = new Thickness(0, 8, 0, 0),
-            Height = 7,
-            Minimum = 0,
-            Maximum = 100,
-            IsIndeterminate = true,
-            Foreground = Res("XtuPrimary"),
-            Background = Res("XtuPrimarySoft"),
-            BorderThickness = new Thickness(0)
-        };
-        progressPanel.Children.Add(txtProgress);
-        progressPanel.Children.Add(progressBar);
-        sp.Children.Add(progressPanel);
 
-        // Balanced Equal-Height Single-Line Pill Buttons
-        var row = new Grid { Margin = new Thickness(0, 18, 0, 0) };
+        progressPanel.Children.Add(progHeader);
+        progressPanel.Children.Add(trackBorder);
+        progressPanel.Children.Add(txtProgressDetail);
+        progressCard.Child = progressPanel;
+        sp.Children.Add(progressCard);
+
+        void StartIndeterminateCapsule()
+        {
+            var trackW = trackBorder.ActualWidth > 40 ? trackBorder.ActualWidth : 360.0;
+            fillPill.BeginAnimation(FrameworkElement.WidthProperty, null);
+            fillPill.Width = trackW * 0.34;
+            var anim = new System.Windows.Media.Animation.DoubleAnimation(-trackW * 0.34, trackW, TimeSpan.FromMilliseconds(1150))
+            {
+                RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever,
+                EasingFunction = new System.Windows.Media.Animation.SineEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseInOut }
+            };
+            pulseTransform.BeginAnimation(TranslateTransform.XProperty, anim);
+        }
+
+        void SetCapsuleProgress(int pct)
+        {
+            pulseTransform.BeginAnimation(TranslateTransform.XProperty, null);
+            pulseTransform.X = 0;
+            var trackW = trackBorder.ActualWidth > 40 ? trackBorder.ActualWidth : 360.0;
+            var targetW = trackW * Math.Clamp(pct, 0, 100) / 100.0;
+            var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+            fillPill.BeginAnimation(FrameworkElement.WidthProperty, new System.Windows.Media.Animation.DoubleAnimation(targetW, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+        }
+
+        // Balanced Full-Plump Equal-Height Single-Line Pill Buttons
+        var row = new Grid { Margin = new Thickness(0, 16, 0, 0) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25, GridUnitType.Star) });
 
         var btnSkip = CreatePillButton("跳过", primary: false);
-        btnSkip.Height = 42;
+        btnSkip.Height = 44;
         var btnUpdate = CreatePillButton("立即更新", primary: true);
-        btnUpdate.Height = 42;
+        btnUpdate.Height = 44;
         Grid.SetColumn(btnSkip, 0);
         Grid.SetColumn(btnUpdate, 2);
         row.Children.Add(btnSkip);
         row.Children.Add(btnUpdate);
         sp.Children.Add(row);
 
-        // Bottom links: 不再提示此版本 & 浏览器下载
+        // Bottom links: 不再提示此版本 & 改用浏览器下载
         var footer = new StackPanel
         {
             Orientation = WpfOrientation.Horizontal,
@@ -560,7 +623,7 @@ public static class GlassDialogs
             Content = "不再提示此版本",
             Background = System.Windows.Media.Brushes.Transparent,
             BorderThickness = new Thickness(0),
-            Foreground = Res("XtuTextSecondary"),
+            Foreground = Res("XtuTextMuted"),
             FontSize = 12,
             Padding = new Thickness(10, 4, 10, 4),
             Cursor = System.Windows.Input.Cursors.Hand
@@ -592,13 +655,20 @@ public static class GlassDialogs
             downloadCts = new CancellationTokenSource();
             var ct = downloadCts.Token;
 
-            progressPanel.Visibility = Visibility.Visible;
-            progressBar.IsIndeterminate = true;
-            progressBar.Value = 0;
-            txtProgress.Text = $"正在连接 GitHub 下载 {release.TagName}...";
+            if (progressCard.Visibility != Visibility.Visible)
+            {
+                progressCard.Opacity = 0;
+                progressCard.Visibility = Visibility.Visible;
+                progressCard.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)));
+            }
+            txtProgress.Text = $"正在下载 {release.TagName}";
+            txtPercent.Text = "";
+            txtProgressDetail.Text = "正在连接 GitHub 下载服务器...";
+            StartIndeterminateCapsule();
             btnUpdate.IsEnabled = false;
+            btnUpdate.Opacity = 0.70;
             btnUpdate.Content = "下载中...";
-            btnSkip.Content = "取消下载";
+            btnSkip.Content = "取消";
             btnIgnore.Visibility = Visibility.Collapsed;
             btnBrowser.Visibility = Visibility.Visible;
 
@@ -615,14 +685,17 @@ public static class GlassDialogs
                             if (total > 0)
                             {
                                 var pct = (int)Math.Clamp(downloaded * 100L / total, 0, 100);
-                                progressBar.IsIndeterminate = false;
-                                progressBar.Value = pct;
-                                txtProgress.Text = $"正在下载 {release.TagName} · {WindowsUpdateChecker.FormatSize(downloaded)} / {WindowsUpdateChecker.FormatSize(total)} ({pct}%)";
+                                SetCapsuleProgress(pct);
+                                txtProgress.Text = $"正在下载 {release.TagName}";
+                                txtPercent.Text = $"{pct}%";
+                                txtProgressDetail.Text = $"{WindowsUpdateChecker.FormatSize(downloaded)} / {WindowsUpdateChecker.FormatSize(total)}";
+                                btnUpdate.Content = $"下载中 {pct}%";
                             }
                             else
                             {
-                                progressBar.IsIndeterminate = true;
-                                txtProgress.Text = $"正在下载 {release.TagName} · 已下载 {WindowsUpdateChecker.FormatSize(downloaded)}";
+                                txtProgress.Text = $"正在下载 {release.TagName}";
+                                txtPercent.Text = "";
+                                txtProgressDetail.Text = $"已下载 {WindowsUpdateChecker.FormatSize(downloaded)}";
                             }
                         });
                     }
@@ -635,16 +708,20 @@ public static class GlassDialogs
             if (ok)
             {
                 extractedDir = dir;
-                progressBar.IsIndeterminate = false;
-                progressBar.Value = 100;
-                txtProgress.Text = "下载并解压完成，正在自动替换并重启新版本...";
+                SetCapsuleProgress(100);
+                txtProgress.Text = "下载并解压完成";
+                txtPercent.Text = "100%";
+                txtProgressDetail.Text = "正在自动替换并重启新版本...";
                 ApplyDownloaded();
             }
             else
             {
-                progressBar.IsIndeterminate = false;
-                txtProgress.Text = $"{err}（可重试或改用浏览器下载）";
+                SetCapsuleProgress(0);
+                txtProgress.Text = "下载未完成";
+                txtPercent.Text = "";
+                txtProgressDetail.Text = $"{err}（可重试或改用浏览器下载）";
                 btnUpdate.IsEnabled = true;
+                btnUpdate.Opacity = 1.0;
                 btnUpdate.Content = "重试下载";
                 btnSkip.Content = "跳过";
                 btnIgnore.Visibility = Visibility.Visible;
@@ -663,15 +740,21 @@ public static class GlassDialogs
             }
             else if (outcome == WindowsUpdateApplyOutcome.OpenedExtractedFolder)
             {
-                txtProgress.Text = "已下载并解压，已为您打开新版本文件夹，请直接运行新程序。";
+                txtProgress.Text = "更新包已就绪";
+                txtPercent.Text = "100%";
+                txtProgressDetail.Text = "已为您打开新版本文件夹，请直接运行新程序。";
                 btnUpdate.IsEnabled = true;
-                btnUpdate.Content = "再次打开文件夹";
+                btnUpdate.Opacity = 1.0;
+                btnUpdate.Content = "打开文件夹";
                 btnSkip.Content = "关闭";
             }
             else
             {
-                txtProgress.Text = "自动替换失败，请点击下方浏览器下载手动更新。";
+                txtProgress.Text = "自动替换失败";
+                txtPercent.Text = "";
+                txtProgressDetail.Text = "请点击下方「改用浏览器下载」手动更新。";
                 btnUpdate.IsEnabled = true;
+                btnUpdate.Opacity = 1.0;
                 btnUpdate.Content = "重试";
                 btnSkip.Content = "跳过";
                 btnBrowser.Visibility = Visibility.Visible;

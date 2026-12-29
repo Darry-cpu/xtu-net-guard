@@ -446,15 +446,26 @@ object GlassDialogHelper {
                 return
             }
 
+            fun setProgressIndeterminateSafe() {
+                if (!progressBar.isIndeterminate) {
+                    val prevVis = progressBar.visibility
+                    progressBar.visibility = View.INVISIBLE
+                    progressBar.isIndeterminate = true
+                    progressBar.visibility = prevVis
+                }
+            }
+
             if (panelProgress.visibility != View.VISIBLE) {
+                progressBar.isIndeterminate = true
                 panelProgress.alpha = 0f
                 panelProgress.visibility = View.VISIBLE
                 panelProgress.animate().alpha(1f).setDuration(220L).start()
+            } else {
+                setProgressIndeterminateSafe()
             }
             tvProgress.text = "正在下载 ${release.tagName}"
             tvPercent.text = ""
             tvProgressDetail.text = "正在连接 GitHub 下载服务器..."
-            progressBar.isIndeterminate = true
             setActionButtonBusy(true, "下载中...")
             btnSkip.text = "取消"
             tvIgnore.visibility = View.GONE
@@ -467,16 +478,14 @@ object GlassDialogHelper {
                         if (!dialog.isShowing) return@post
                         if (total > 0L) {
                             val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
-                            if (progressBar.isIndeterminate) {
-                                progressBar.isIndeterminate = false
-                            }
+                            // setProgressCompat safely transitions Material 3 LinearProgressIndicator from indeterminate -> determinate!
                             progressBar.setProgressCompat(pct, true)
                             tvProgress.text = "正在下载 ${release.tagName}"
                             tvPercent.text = "$pct%"
                             tvProgressDetail.text = "${AppUpdateChecker.formatSize(downloaded)} / ${AppUpdateChecker.formatSize(total)}"
                             btnAction.text = "下载中 $pct%"
                         } else {
-                            progressBar.isIndeterminate = true
+                            setProgressIndeterminateSafe()
                             tvProgress.text = "正在下载 ${release.tagName}"
                             tvPercent.text = ""
                             tvProgressDetail.text = "已下载 ${AppUpdateChecker.formatSize(downloaded)}"
@@ -486,11 +495,9 @@ object GlassDialogHelper {
                 if (!dialog.isShowing) return@launch
                 result.onSuccess { apkFile ->
                     downloadedFile = apkFile
-                    progressBar.isIndeterminate = false
                     progressBar.setProgressCompat(100, true)
                     triggerInstall(apkFile)
                 }.onFailure { err ->
-                    progressBar.isIndeterminate = false
                     progressBar.setProgressCompat(0, false)
                     tvProgress.text = "下载未完成"
                     tvPercent.text = ""

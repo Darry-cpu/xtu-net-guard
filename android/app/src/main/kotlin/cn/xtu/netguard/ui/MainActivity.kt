@@ -763,7 +763,7 @@ class MainActivity : AppCompatActivity() {
             GuardUiState.ONLINE -> Quad(
                 R.drawable.bg_orb_online,
                 "湘大校园网已连通",
-                snap.detail.ifBlank { "当前校园网畅通，支持代理共存" },
+                snap.detail.ifBlank { "当前校园网畅通" },
                 "重新检测连接",
             )
             GuardUiState.EXTERNAL_WIFI -> Quad(
@@ -798,8 +798,8 @@ class MainActivity : AppCompatActivity() {
             )
             GuardUiState.OFFLINE -> Quad(
                 R.drawable.bg_orb_idle,
-                "未连接校园 Wi-Fi",
-                "请先连上 XTU-STUDENT 或 XTU-FREE",
+                snap.title.ifBlank { "未连接校园 Wi-Fi" },
+                snap.detail.ifBlank { "请先连上 XTU-STUDENT 或 XTU-FREE" },
                 "重新检测 Wi-Fi",
             )
             GuardUiState.IDLE -> Quad(

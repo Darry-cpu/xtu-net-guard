@@ -22,8 +22,10 @@ import cn.xtu.netguard.core.protocol.PortalCookieJar
 import cn.xtu.netguard.core.protocol.SelfServiceResult
 import cn.xtu.netguard.core.protocol.XtuSelfServiceClient
 import cn.xtu.netguard.core.util.MacNormalizer
+import cn.xtu.netguard.net.FallbackHttpTransport
 import cn.xtu.netguard.net.HttpUrlConnectionTransport
 import cn.xtu.netguard.net.NetworkBinder
+import cn.xtu.netguard.net.WifiBinding
 import cn.xtu.netguard.storage.MonthlyTrafficStore
 import cn.xtu.netguard.storage.SecureStore
 import cn.xtu.netguard.storage.SettingsRepository
@@ -98,10 +100,85 @@ class GuardCoordinator(
     private val _trafficOverview = MutableStateFlow<TrafficOverview?>(null)
     val trafficOverview: StateFlow<TrafficOverview?> = _trafficOverview
 
-    private fun buildSelfServiceClient(transport: HttpUrlConnectionTransport): XtuSelfServiceClient {
+    private fun buildSelfServiceClient(transport: cn.xtu.netguard.core.protocol.HttpTransport): XtuSelfServiceClient {
         val jar = PortalCookieJar()
         jar.restoreFromJson(secureStore.loadSelfSessionCookies())
         return XtuSelfServiceClient(transport, jar)
+    }
+
+    private fun createSelfServiceTransport(binding: WifiBinding): cn.xtu.netguard.core.protocol.HttpTransport {
+        val primary = HttpUrlConnectionTransport(binding.network)
+        return if (binding.vpnActive) {
+            FallbackHttpTransport(primary, HttpUrlConnectionTransport(null))
+        } else {
+            primary
+        }
+    }
+
+    /**
+     * Probes campus status on physical Wi-Fi first (bypasses allowBypass VPNs cleanly).
+     * When Android runs a non-bypassable VPN (`bypassable=false`), kernel fwmarkd denies direct
+     * wlan0 socket binding with EPERM; in that case we inspect the physical Wi-Fi's real subnet,
+     * metered flag, and system VALIDATED capability while verifying connectivity over the active route.
+     */
+    private suspend fun probeWithVpnFallback(
+        wifi: WifiBinding,
+        jar: PortalCookieJar = PortalCookieJar(),
+    ): Pair<cn.xtu.netguard.core.model.ProbeResult, Boolean> {
+        var res = PortalClient(HttpUrlConnectionTransport(wifi.network), jar).probe(
+            wifiIpv4 = wifi.ipv4,
+            isMetered = wifi.isMetered,
+            verifyCampusIfOnline = true,
+            prefixLength = wifi.prefixLength,
+            gatewayIpv4 = wifi.gatewayIpv4,
+            dnsServers = wifi.dnsServers,
+        )
+        if (res.status != ProbeStatus.OFFLINE) return res to false
+
+        if (!wifi.vpnActive) {
+            delay(350L)
+            val retryWifi = binder.findActiveWifi() ?: wifi
+            res = PortalClient(HttpUrlConnectionTransport(retryWifi.network), jar).probe(
+                wifiIpv4 = retryWifi.ipv4,
+                isMetered = retryWifi.isMetered,
+                verifyCampusIfOnline = true,
+                prefixLength = retryWifi.prefixLength,
+                gatewayIpv4 = retryWifi.gatewayIpv4,
+                dnsServers = retryWifi.dnsServers,
+            )
+            return res to false
+        }
+
+        // Non-bypassable VPN blocked direct wlan0 socket binding: verify via system default route
+        // while still strictly enforcing the physical wlan0's real IPv4, metered flag, and gateway/DNS!
+        val fallbackRes = PortalClient(HttpUrlConnectionTransport(null), jar).probe(
+            wifiIpv4 = wifi.ipv4,
+            isMetered = wifi.isMetered,
+            verifyCampusIfOnline = true,
+            prefixLength = wifi.prefixLength,
+            gatewayIpv4 = wifi.gatewayIpv4,
+            dnsServers = wifi.dnsServers,
+        )
+        if (fallbackRes.status == ProbeStatus.XTU_ONLINE || fallbackRes.status == ProbeStatus.EXTERNAL_WIFI_ONLINE) {
+            return fallbackRes to true
+        }
+        // If system itself already validated physical wlan0 on a real XTU campus subnet (non-hotspot),
+        // treat as XTU_ONLINE even if the non-bypassable VPN temporarily drops zz.xtu.edu.cn!
+        if (wifi.isValidated && !wifi.hasCaptivePortal &&
+            PortalClient.isLikelyXtuCampusSubnet(
+                ipv4 = wifi.ipv4,
+                isMetered = wifi.isMetered,
+                prefixLength = wifi.prefixLength,
+                gatewayIpv4 = wifi.gatewayIpv4,
+                dnsServers = wifi.dnsServers,
+            )
+        ) {
+            return cn.xtu.netguard.core.model.ProbeResult(
+                status = ProbeStatus.XTU_ONLINE,
+                detail = "湘大校园网已连通（系统已验证无线网络）",
+            ) to true
+        }
+        return fallbackRes to true
     }
 
     private fun persistSelfCookies(client: XtuSelfServiceClient) {
@@ -144,7 +221,7 @@ class GuardCoordinator(
                 if (waitMs > 0L) delay(waitMs)
                 if (!isActive) return@launch
                 val wifi = binder.findActiveWifi() ?: return@launch
-                val transport = HttpUrlConnectionTransport(wifi.network)
+                val transport = createSelfServiceTransport(wifi)
                 val selfClient = buildSelfServiceClient(transport)
                 val listRes = runCatching { selfClient.listOnlineDevices(studentId, password) }.getOrNull()
                 if (listRes !is SelfServiceResult.Success) continue
@@ -208,7 +285,7 @@ class GuardCoordinator(
         val wifi = binder.findActiveWifi() ?: return@withContext
         if (wifi.isMetered) return@withContext
         lastPeriodicMabCheckMs = now
-        val transport = HttpUrlConnectionTransport(wifi.network)
+        val transport = createSelfServiceTransport(wifi)
         val selfClient = buildSelfServiceClient(transport)
         val listRes = runCatching { selfClient.listOnlineDevices(creds.studentId, creds.password) }.getOrNull()
         if (listRes is SelfServiceResult.Success) {
@@ -234,31 +311,12 @@ class GuardCoordinator(
         mutex.withLock {
             val wifi = binder.findActiveWifi()
             if (wifi == null) {
-                return@withLock publish(GuardUiState.OFFLINE, "未连接 Wi-Fi", "请先在系统里连上 XTU-STUDENT 或 XTU-FREE")
+                return@withLock publish(GuardUiState.OFFLINE, "未连接校园 Wi-Fi", "请先在系统里连上 XTU-STUDENT 或 XTU-FREE")
             }
-            var transport = HttpUrlConnectionTransport(wifi.network)
-            var portal = PortalClient(transport)
-            var res = portal.probe(
-                wifiIpv4 = wifi.ipv4,
-                isMetered = wifi.isMetered,
-                verifyCampusIfOnline = true,
-            )
-            // Retry once after 350ms on transient socket/DNS failure (e.g., OEM background freeze unthawing)
-            if (res.status == ProbeStatus.OFFLINE) {
-                delay(350L)
-                val retryWifi = binder.findActiveWifi() ?: wifi
-                transport = HttpUrlConnectionTransport(retryWifi.network)
-                portal = PortalClient(transport)
-                res = portal.probe(
-                    wifiIpv4 = retryWifi.ipv4,
-                    isMetered = retryWifi.isMetered,
-                    verifyCampusIfOnline = true,
-                )
-            }
-            val vpnNote = if (wifi.vpnActive) " · 已穿透代理" else ""
+            val (res, usedVpnFallback) = probeWithVpnFallback(wifi)
             when (res.status) {
                 ProbeStatus.XTU_ONLINE -> {
-                    publish(GuardUiState.ONLINE, "湘大校园网已连通", "校园网畅通$vpnNote")
+                    publish(GuardUiState.ONLINE, "湘大校园网已连通", "校园网畅通")
                 }
                 ProbeStatus.EXTERNAL_WIFI_ONLINE -> {
                     val reason = if (wifi.isMetered) {
@@ -269,13 +327,21 @@ class GuardCoordinator(
                     publish(GuardUiState.EXTERNAL_WIFI, "非湘大校园网", reason)
                 }
                 ProbeStatus.XTU_PORTAL_REQUIRED -> {
-                    publish(GuardUiState.PORTAL_REQUIRED, "湘大校园网 · 待登录", "点一下下方按钮即可上网$vpnNote")
+                    publish(GuardUiState.PORTAL_REQUIRED, "湘大校园网 · 待登录", "点一下下方按钮即可上网")
                 }
                 ProbeStatus.OTHER_PORTAL -> {
                     publish(GuardUiState.EXTERNAL_WIFI, "校外 Wi-Fi", "检测到非湘大认证门户，保持静默")
                 }
                 ProbeStatus.OFFLINE -> {
-                    publish(GuardUiState.OFFLINE, "Wi-Fi 无网络", res.detail)
+                    if (usedVpnFallback && wifi.vpnActive && (!wifi.isValidated || wifi.hasCaptivePortal)) {
+                        publish(
+                            GuardUiState.PORTAL_REQUIRED,
+                            "湘大校园网 · 待登录",
+                            "当前 VPN 禁止应用绕过，请先暂时关闭 VPN（或将本应用加入分流白名单）后再点一键连网",
+                        )
+                    } else {
+                        publish(GuardUiState.OFFLINE, "Wi-Fi 暂不可达", res.detail)
+                    }
                 }
             }
         }
@@ -295,7 +361,7 @@ class GuardCoordinator(
         val creds = secureStore.loadCredentials()
             ?: return@withContext SelfServiceResult.Failure("请先保存湘大学号与校园网密码")
 
-        val transport = HttpUrlConnectionTransport(net.network)
+        val transport = createSelfServiceTransport(net)
         val selfClient = buildSelfServiceClient(transport)
         var res = selfClient.listOnlineDevices(
             username = creds.studentId,
@@ -338,7 +404,7 @@ class GuardCoordinator(
             ?: return@withContext SelfServiceResult.Failure("当前无可用网络，无法关闭无感认证")
         val creds = secureStore.loadCredentials()
             ?: return@withContext SelfServiceResult.Failure("未配置校园网账号")
-        val transport = HttpUrlConnectionTransport(net.network)
+        val transport = createSelfServiceTransport(net)
         val selfClient = buildSelfServiceClient(transport)
         val authRes = selfClient.ensureAuthenticated(creds.studentId, creds.password)
         if (authRes !is SelfServiceResult.Success) {
@@ -378,7 +444,7 @@ class GuardCoordinator(
             ?: return@withContext SelfServiceResult.Failure("未连接 Wi-Fi")
         val creds = secureStore.loadCredentials()
             ?: return@withContext SelfServiceResult.Failure("未配置校园网账号")
-        val transport = HttpUrlConnectionTransport(wifi.network)
+        val transport = createSelfServiceTransport(wifi)
         val selfClient = buildSelfServiceClient(transport)
         val res = selfClient.fetchTrafficOverview(creds.studentId, creds.password)
         persistSelfCookies(selfClient)
@@ -399,7 +465,7 @@ class GuardCoordinator(
         if (isSelf) {
             monthlyTraffic.flushAndMarkOffline()
         }
-        val transport = HttpUrlConnectionTransport(net.network)
+        val transport = createSelfServiceTransport(net)
         val selfClient = buildSelfServiceClient(transport)
         val kickRes = selfClient.kickDevice(device)
         if (kickRes !is SelfServiceResult.Success) {
@@ -441,7 +507,7 @@ class GuardCoordinator(
             if (device.ip.isNotBlank()) settings.removeProtectedIp(device.ip)
         }
         val net = binder.findAnyOnlineNetworkForSelfService() ?: return@withContext true
-        val transport = HttpUrlConnectionTransport(net.network)
+        val transport = createSelfServiceTransport(net)
         val selfClient = buildSelfServiceClient(transport)
         val synced = selfClient.tagDeviceProtectedOnServer(device, protect)
         persistSelfCookies(selfClient)
@@ -487,28 +553,13 @@ class GuardCoordinator(
                 return@withLock publish(GuardUiState.OFFLINE, "未连接 Wi-Fi", "请先连上 XTU-STUDENT 或 XTU-FREE") to null
             }
 
-            publish(GuardUiState.WORKING, "正在检测网络...", if (wifi.vpnActive) "已自动穿透代理绑定 Wi-Fi" else "已绑定 Wi-Fi 网卡")
+            publish(GuardUiState.WORKING, "正在检测网络...", "已绑定 Wi-Fi 网卡")
 
             val jar = PortalCookieJar()
             val transport = HttpUrlConnectionTransport(wifi.network)
             val portal = PortalClient(transport, jar)
 
-            var probe = portal.probe(
-                wifiIpv4 = wifi.ipv4,
-                isMetered = wifi.isMetered,
-                verifyCampusIfOnline = true,
-            )
-            // Retry once after 350ms if transient frozen-socket / DNS error happened right after resume
-            if (probe.status == ProbeStatus.OFFLINE) {
-                delay(350L)
-                val freshWifi = binder.findActiveWifi() ?: wifi
-                val freshTransport = HttpUrlConnectionTransport(freshWifi.network)
-                probe = PortalClient(freshTransport, jar).probe(
-                    wifiIpv4 = freshWifi.ipv4,
-                    isMetered = freshWifi.isMetered,
-                    verifyCampusIfOnline = true,
-                )
-            }
+            val (probe, usedVpnFallback) = probeWithVpnFallback(wifi, jar)
             when (probe.status) {
                 ProbeStatus.XTU_ONLINE -> {
                     settings.appendMaskedLog("探测湘大校园网已在线，无需重复登录", creds.studentId, creds.password)
@@ -527,8 +578,13 @@ class GuardCoordinator(
                     return@withLock publish(GuardUiState.EXTERNAL_WIFI, "校外 Wi-Fi", "非湘大校园网门户") to null
                 }
                 ProbeStatus.OFFLINE -> {
+                    if (usedVpnFallback && wifi.vpnActive && (!wifi.isValidated || wifi.hasCaptivePortal)) {
+                        val hint = "当前 VPN 禁止应用绕过，请先暂时关闭 VPN（或将本应用加入分流白名单）后再点一键连网"
+                        settings.appendMaskedLog("非绕过 VPN 拦截未认证校园网探测", creds.studentId, creds.password)
+                        return@withLock publish(GuardUiState.PORTAL_REQUIRED, "湘大校园网 · 待登录", hint) to null
+                    }
                     settings.appendMaskedLog("探测不可达: ${probe.detail}", creds.studentId, creds.password)
-                    return@withLock publish(GuardUiState.OFFLINE, "网络不可达", probe.detail) to null
+                    return@withLock publish(GuardUiState.OFFLINE, "Wi-Fi 暂不可达", probe.detail) to null
                 }
                 ProbeStatus.XTU_PORTAL_REQUIRED -> Unit
             }
@@ -984,7 +1040,7 @@ class GuardCoordinator(
         if (sid.isBlank()) return@withContext false
         val wifi = binder.findActiveWifi() ?: return@withContext false
         if (wifi.isMetered) return@withContext false
-        val res = PortalClient(HttpUrlConnectionTransport(wifi.network)).sendHeartbeat(sid)
+        val res = PortalClient(createSelfServiceTransport(wifi)).sendHeartbeat(sid)
         if (res.ok) {
             settings.appendMaskedLog("亮屏轻心跳保活成功 (建议周期 ${res.serverIntervalSec ?: 300}s)")
             true

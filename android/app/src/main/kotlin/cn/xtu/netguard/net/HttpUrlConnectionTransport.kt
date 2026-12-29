@@ -11,14 +11,12 @@ import java.nio.charset.StandardCharsets
 import javax.net.ssl.HttpsURLConnection
 
 /**
- * Zero-dependency HttpTransport backed by Android's Network.openConnection(url, Proxy.NO_PROXY).
- * Fixes background-resume stale socket issues on ColorOS / HyperOS:
- * - Always sends `Connection: close` so HttpURLConnection NEVER reuses frozen/dead keep-alive sockets!
- * - Skips DNS lookup for IP literals (e.g. 123.123.123.123) so captive-portal probes work even when DNS is down.
- * - Binds sockets & DNS strictly to the active Wi-Fi Network, bypassing VPN/TUN and system HTTP proxy.
+ * Zero-dependency HttpTransport backed by Android's Network.openConnection(url, Proxy.NO_PROXY)
+ * (or system default route when [wifiNetwork] is null, used as fallback when a non-bypassable VPN
+ * rejects direct wlan0 socket binding with EPERM).
  */
 class HttpUrlConnectionTransport(
-    private val wifiNetwork: Network,
+    private val wifiNetwork: Network?,
 ) : HttpTransport {
 
     companion object {
@@ -29,12 +27,18 @@ class HttpUrlConnectionTransport(
         val url = URL(request.url)
         val host = url.host.orEmpty()
 
-        // Pre-resolve non-IP hosts strictly through the bound Wi-Fi Network so VPN DNS cannot hijack portal hosts.
-        if (host.isNotBlank() && !IPV4_LITERAL.matches(host)) {
+        // When bound to a specific physical Wi-Fi Network, pre-resolve non-IP hosts strictly through it
+        // so bypassable VPN DNS cannot hijack portal hosts.
+        if (wifiNetwork != null && host.isNotBlank() && !IPV4_LITERAL.matches(host)) {
             wifiNetwork.getAllByName(host)
         }
 
-        val conn = wifiNetwork.openConnection(url, Proxy.NO_PROXY) as HttpURLConnection
+        val conn = (if (wifiNetwork != null) {
+            wifiNetwork.openConnection(url, Proxy.NO_PROXY)
+        } else {
+            url.openConnection()
+        }) as HttpURLConnection
+
         try {
             conn.requestMethod = request.method
             conn.connectTimeout = request.timeoutMs
@@ -89,6 +93,23 @@ class HttpUrlConnectionTransport(
             )
         } finally {
             conn.disconnect()
+        }
+    }
+}
+
+/**
+ * Tries the physical Wi-Fi transport first; if blocked by a non-bypassable VPN (`bypassable=false` -> EPERM),
+ * transparently falls back to the active default network so Self-Service and status checks keep working.
+ */
+class FallbackHttpTransport(
+    private val primary: HttpTransport,
+    private val fallback: HttpTransport,
+) : HttpTransport {
+    override fun execute(request: HttpRequest): HttpResponse {
+        return try {
+            primary.execute(request)
+        } catch (_: Exception) {
+            fallback.execute(request)
         }
     }
 }

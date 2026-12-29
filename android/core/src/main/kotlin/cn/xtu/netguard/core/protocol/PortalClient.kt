@@ -84,13 +84,26 @@ class PortalClient(
          *   or 172.20.10.x (iOS Personal Hotspot).
          * - XTU campus Wi-Fi is unmetered and assigns 172.16-31.x.x (non-172.20.10), 10.x.x.x, or 202.197.x.x.
          */
-        fun isLikelyXtuCampusSubnet(ipv4: String, isMetered: Boolean): Boolean {
+        fun isLikelyXtuCampusSubnet(
+            ipv4: String,
+            isMetered: Boolean,
+            prefixLength: Int = 0,
+            gatewayIpv4: String = "",
+            dnsServers: List<String> = emptyList(),
+        ): Boolean {
             if (isMetered) return false
             val ip = ipv4.trim()
             if (ip.isBlank()) return false
             if (ip.startsWith("192.168.")) return false
             if (ip.startsWith("172.20.10.")) return false // iOS Personal Hotspot
             if (ip.startsWith("169.254.")) return false
+            if (ip.startsWith("198.18.") || ip.startsWith("198.19.")) return false // TUN Fake-IP
+            // Android 13-15 random /24 hotspot: 10.x.x.x/24 where phone is both GW and sole IPv4 DNS
+            if (ip.startsWith("10.") && prefixLength == 24 && gatewayIpv4.isNotBlank() && dnsServers.isNotEmpty() &&
+                dnsServers.all { it.trim() == gatewayIpv4.trim() }
+            ) {
+                return false
+            }
             if (ip.startsWith("10.") || ip.startsWith("202.197.")) return true
             if (ip.startsWith("172.")) {
                 val second = ip.split(".").getOrNull(1)?.toIntOrNull() ?: return false
@@ -103,13 +116,16 @@ class PortalClient(
     /**
      * Probe captive portal status over cleartext HTTP without following redirects.
      * When internet is already reachable, distinguishes XTU campus Wi-Fi from external Wi-Fi/hotspots
-     * using [wifiIpv4], [isMetered], and live reachability of `zz.xtu.edu.cn`.
+     * using [wifiIpv4], [isMetered], subnet metadata, and live reachability of `zz.xtu.edu.cn`.
      */
     fun probe(
         urls: List<String> = PROBE_URLS,
         wifiIpv4: String = "",
         isMetered: Boolean = false,
         verifyCampusIfOnline: Boolean = true,
+        prefixLength: Int = 0,
+        gatewayIpv4: String = "",
+        dnsServers: List<String> = emptyList(),
     ): ProbeResult {
         var lastError = ""
         for (url in urls) {
@@ -209,7 +225,7 @@ class PortalClient(
                         detail = "检测到手机热点 / 按流量计费 Wi-Fi，非湘大校园网",
                     )
                 }
-                if (wifiIpv4.isNotBlank() && !isLikelyXtuCampusSubnet(wifiIpv4, isMetered)) {
+                if (wifiIpv4.isNotBlank() && !isLikelyXtuCampusSubnet(wifiIpv4, isMetered, prefixLength, gatewayIpv4, dnsServers)) {
                     return ProbeResult(
                         status = ProbeStatus.EXTERNAL_WIFI_ONLINE,
                         probeUrl = url,

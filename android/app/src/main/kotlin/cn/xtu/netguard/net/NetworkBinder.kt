@@ -14,6 +14,11 @@ data class WifiBinding(
     val ipv4: String,
     val vpnActive: Boolean,
     val isMetered: Boolean,
+    val isValidated: Boolean = false,
+    val hasCaptivePortal: Boolean = false,
+    val prefixLength: Int = 0,
+    val gatewayIpv4: String = "",
+    val dnsServers: List<String> = emptyList(),
 )
 
 /**
@@ -169,14 +174,23 @@ class NetworkBinder(context: Context) {
         val targetNet = best.key
         val targetCaps = best.value
         val lp = manager.getLinkProperties(targetNet) ?: liveLinkProps[targetNet]
-        val ipv4 = extractIpv4(lp)
+        val (ipv4, prefixLen) = extractIpv4AndPrefix(lp)
         val isMetered = !targetCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        val isValidated = targetCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        val hasCaptivePortal = targetCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+        val gatewayIpv4 = extractGatewayIpv4(lp)
+        val dnsServers = extractDnsIpv4(lp)
 
         return WifiBinding(
             network = targetNet,
             ipv4 = ipv4,
             vpnActive = vpnActive,
             isMetered = isMetered,
+            isValidated = isValidated,
+            hasCaptivePortal = hasCaptivePortal,
+            prefixLength = prefixLen,
+            gatewayIpv4 = gatewayIpv4,
+            dnsServers = dnsServers,
         )
     }
 
@@ -212,11 +226,27 @@ class NetworkBinder(context: Context) {
         )
     }
 
-    private fun extractIpv4(lp: LinkProperties?): String {
-        return lp?.linkAddresses
-            ?.map { it.address }
-            ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
-            ?.hostAddress
+    private fun extractIpv4(lp: LinkProperties?): String = extractIpv4AndPrefix(lp).first
+
+    private fun extractIpv4AndPrefix(lp: LinkProperties?): Pair<String, Int> {
+        val la = lp?.linkAddresses?.firstOrNull { it.address is Inet4Address && !it.address.isLoopbackAddress }
+            ?: return "" to 0
+        return (la.address.hostAddress.orEmpty()) to la.prefixLength
+    }
+
+    private fun extractGatewayIpv4(lp: LinkProperties?): String {
+        val route = lp?.routes?.firstOrNull { r ->
+            r.isDefaultRoute && r.gateway is Inet4Address && !r.gateway!!.isAnyLocalAddress
+        }
+        return route?.gateway?.hostAddress.orEmpty()
+    }
+
+    private fun extractDnsIpv4(lp: LinkProperties?): List<String> {
+        return lp?.dnsServers
+            ?.filterIsInstance<Inet4Address>()
+            ?.mapNotNull { it.hostAddress }
+            ?.filter { it.isNotBlank() && !it.startsWith("127.") && !it.startsWith("198.18.") && !it.startsWith("198.19.") }
+            ?.distinct()
             .orEmpty()
     }
 }

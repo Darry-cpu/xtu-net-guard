@@ -46,6 +46,8 @@ class NetGuardService : Service() {
     private var heartbeatJob: Job? = null
     private var screenReceiverRegistered = false
     private var wifiCallbackRegistered = false
+    private var foregroundStarted = false
+    private var lastNotifRenderKey: String = ""
 
     private val app get() = application as XtuNetGuardApp
 
@@ -90,6 +92,31 @@ class NetGuardService : Service() {
         }
     }
 
+    private fun buildNotificationRenderKey(
+        uiState: GuardUiState,
+        title: String,
+        detail: String,
+    ): String {
+        val t = app.monthlyTraffic.peekCurrent()
+        val totalLabel = if (t.monthTotalBytes > 0L) LocalTrafficMonitor.formatBytes(t.monthTotalBytes) else ""
+        val rxLabel = if (t.monthTotalBytes > 0L) LocalTrafficMonitor.formatBytes(t.monthRxBytes) else ""
+        val txLabel = if (t.monthTotalBytes > 0L) LocalTrafficMonitor.formatBytes(t.monthTxBytes) else ""
+        return "$uiState|$title|$detail|${app.settings.handoverMode}|${app.settings.fluidCloudEnabled}|$totalLabel|$rxLabel|$txLabel"
+    }
+
+    private fun postNotificationIfChanged(
+        uiState: GuardUiState,
+        title: String,
+        detail: String,
+        force: Boolean = false,
+    ) {
+        val key = buildNotificationRenderKey(uiState, title, detail)
+        if (!force && key == lastNotifRenderKey) return
+        lastNotifRenderKey = key
+        val nm = getSystemService(NotificationManager::class.java)
+        runCatching { nm?.notify(NOTIF_ID, buildNotification(uiState, title, detail)) }
+    }
+
     private fun startForegroundSafe(): Boolean {
         val snap = app.coordinator.snapshot.value
         val notif = buildNotification(snap.uiState, snap.title, snap.detail)
@@ -100,6 +127,9 @@ class NetGuardService : Service() {
                 0
             }
             ServiceCompat.startForeground(this, NOTIF_ID, notif, fgsType)
+            foregroundStarted = true
+            isRunning = true
+            lastNotifRenderKey = buildNotificationRenderKey(snap.uiState, snap.title, snap.detail)
             true
         }.getOrDefault(false)
     }
@@ -113,9 +143,11 @@ class NetGuardService : Service() {
         registerMonitors()
         scope.launch {
             app.coordinator.snapshot.collect { snap ->
-                val nm = getSystemService(NotificationManager::class.java)
-                runCatching { nm?.notify(NOTIF_ID, buildNotification(snap.uiState, snap.title, snap.detail)) }
+                postNotificationIfChanged(snap.uiState, snap.title, snap.detail)
             }
+        }
+        if (app.coordinator.snapshot.value.uiState == GuardUiState.IDLE) {
+            scope.launch { runCatching { app.coordinator.probeOnly() } }
         }
         if (isScreenOn()) {
             startScreenOnHeartbeatIfNeeded()
@@ -128,17 +160,30 @@ class NetGuardService : Service() {
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_REFRESH_NOTIF) {
+            if (!foregroundStarted && !startForegroundSafe()) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
             val snap = app.coordinator.snapshot.value
-            val nm = getSystemService(NotificationManager::class.java)
-            runCatching { nm?.notify(NOTIF_ID, buildNotification(snap.uiState, snap.title, snap.detail)) }
+            postNotificationIfChanged(snap.uiState, snap.title, snap.detail, force = true)
             return START_STICKY
         }
-        // Satisfy Android 12–16 per-startForegroundService contract even when service is already alive
+        // Satisfy Android 12–17 per-startForegroundService contract even when service is already alive
         startForegroundSafe()
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (app.settings.persistentNotificationEnabled) {
+            val snap = app.coordinator.snapshot.value
+            postNotificationIfChanged(snap.uiState, snap.title, snap.detail, force = true)
+        }
+    }
+
     override fun onDestroy() {
+        isRunning = false
+        foregroundStarted = false
         val vpn = app.networkBinder.findActiveWifi()?.vpnActive == true
         app.applicationScope.launch {
             app.monthlyTraffic.flushAndMarkOffline(isVpnActive = vpn)
@@ -195,6 +240,7 @@ class NetGuardService : Service() {
                 tick++
                 // probeOnly() already samples monthlyTraffic on Dispatchers.IO inside publish()
                 val probeSnap = app.coordinator.probeOnly()
+                postNotificationIfChanged(probeSnap.uiState, probeSnap.title, probeSnap.detail)
                 if (probeSnap.uiState == GuardUiState.PORTAL_REQUIRED) {
                     app.coordinator.connect(HandoverTrigger.FOREGROUND_SCREEN_ON)
                 } else if (probeSnap.uiState == GuardUiState.ONLINE) {
@@ -344,12 +390,26 @@ class NetGuardService : Service() {
         const val ACTION_STOP = "cn.xtu.netguard.ACTION_STOP_SERVICE"
         const val ACTION_REFRESH_NOTIF = "cn.xtu.netguard.ACTION_REFRESH_NOTIF"
 
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
         fun start(context: Context) {
             val intent = Intent(context, NetGuardService::class.java)
             context.startForegroundService(intent)
         }
 
+        fun ensureRunningIfEnabled(context: Context, enabled: Boolean) {
+            if (enabled && !isRunning) {
+                runCatching { start(context) }
+            }
+        }
+
         fun refreshNotification(context: Context) {
+            if (!isRunning) {
+                runCatching { start(context) }
+                return
+            }
             val intent = Intent(context, NetGuardService::class.java).setAction(ACTION_REFRESH_NOTIF)
             runCatching { context.startService(intent) }
         }

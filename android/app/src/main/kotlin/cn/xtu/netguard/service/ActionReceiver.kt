@@ -26,7 +26,8 @@ class ActionReceiver : BroadcastReceiver() {
                     }
                 }
             }
-            Intent.ACTION_BOOT_COMPLETED -> {
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 if (app.settings.persistentNotificationEnabled) {
                     runCatching { NetGuardService.start(context) }
                 }

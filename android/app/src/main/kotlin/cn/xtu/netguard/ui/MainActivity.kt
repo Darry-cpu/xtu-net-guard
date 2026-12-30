@@ -43,6 +43,7 @@ import kotlinx.coroutines.withContext
 import cn.xtu.netguard.service.AppUpdateChecker
 import cn.xtu.netguard.service.GuardSnapshot
 import cn.xtu.netguard.service.GuardUiState
+import cn.xtu.netguard.service.NetGuardService
 import cn.xtu.netguard.storage.MonthlyTrafficSnapshot
 import cn.xtu.netguard.storage.MonthlyTrafficStore
 import com.google.android.material.button.MaterialButton
@@ -182,6 +183,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        NetGuardService.ensureRunningIfEnabled(this, app.settings.persistentNotificationEnabled)
         refreshDashboardMeta()
         renderDeviceModeState()
         startForegroundLiveCheck()

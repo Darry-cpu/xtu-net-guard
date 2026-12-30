@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "tagName": "v1.0.9",
-  "title": "XTU Net Guard v1.0.9 · 适配 OPPO 流体云与小米超级岛",
-  "publishedAt": "2026-12-30T10:33:00Z",
-  "htmlUrl": "https://github.com/Darry-cpu/xtu-net-guard/releases/tag/v1.0.9",
-  "notes": "本次更新亮点\n- 全面适配 OPPO 流体云（ColorOS 16 / 17）与小米超级岛（HyperOS 3 / 4）实时活动胶囊：\n  - 基于 Android 16+ 标准实时活动（Live Updates）接口打造，零定位权限，免商务白名单，低版本 Android 自动无害降级。\n  - 状态栏胶囊精简展示定制盾牌 + Wi-Fi 徽标与实时连接状态（已连通 / 待登录 / 连网中 / 等待倒计时 / 冷却中）。\n  - 展开卡片集成全彩圆角品牌图标、语义状态色（翠绿 / 天蓝 / 琥珀 / 警示红）、两行对齐的本月流量明细（总计 / 下载 · 上传）及独立语义图标按钮（重新检测 / 一键连网 / 在线设备）。\n  - 设置页新增品牌自适应开关与系统实时活动权限直达入口，授权返回后自动刷新上岛。\n- Windows 端版本同步对齐至 v1.0.9，与国内多节点加速更新及 SHA-256 校验体系保持一致。",
+  "tagName": "v1.0.10",
+  "title": "XTU Net Guard v1.0.10 · 小米超级岛与 OPPO 流体云稳定性增强",
+  "publishedAt": "2026-12-30T10:40:00Z",
+  "htmlUrl": "https://github.com/Darry-cpu/xtu-net-guard/releases/tag/v1.0.10",
+  "notes": "本次更新亮点\n- 修复小米超级岛（HyperOS 3 / 4）与 OPPO 流体云偶发消失或闪烁的问题：\n  - 打开主页时自动检查并拉起常驻守护服务，覆盖升级（MY_PACKAGE_REPLACED）后无需手动重启即可自动恢复上岛。\n  - 增加通知渲染内容去重机制，仅在连网状态、守护模式或流量变化时刷新通知，杜绝重复通知推送干扰系统灵动岛状态机。\n  - 划掉最近任务（onTaskRemoved）及冷启动自动保活与首次探测刷新，确保胶囊状态始终准确在线。\n- Windows 端版本同步对齐至 v1.0.10。",
   "mirrorPrefixes": [
     "https://v6.gh-proxy.org/",
     "https://hk.gh-proxy.com/",
@@ -13,17 +13,17 @@
     "https://ghproxy.net/"
   ],
   "android": {
-    "fileName": "XTU-Net-Guard-v1.0.9-Android.apk",
-    "url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.0.9/XTU-Net-Guard-v1.0.9-Android.apk",
-    "sha256": "e93e22e016a0e71b45cd7c7f36d1e9683752e94ac2c941347e9ea11830e17ffa",
+    "fileName": "XTU-Net-Guard-v1.0.10-Android.apk",
+    "url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.0.10/XTU-Net-Guard-v1.0.10-Android.apk",
+    "sha256": "802ace664115689693a92616520ff2035106cf844aa332e802f26639d0d30685",
     "sizeBytes": 1889161,
     "domesticUrls": []
   },
   "windows": {
-    "fileName": "XTU-Net-Guard-v1.0.9-Windows-x64.zip",
-    "url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.0.9/XTU-Net-Guard-v1.0.9-Windows-x64.zip",
-    "sha256": "46bff3764b6a1f22e00c93340215bf6bf2b6a1567fd3bb57f6b92c36a74dacb5",
-    "sizeBytes": 491743,
+    "fileName": "XTU-Net-Guard-v1.0.10-Windows-x64.zip",
+    "url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.0.10/XTU-Net-Guard-v1.0.10-Windows-x64.zip",
+    "sha256": "e6dedf182315a252fec560f894c42d53e26b4f8f2f1e44b30e37c7a20460b977",
+    "sizeBytes": 491758,
     "domesticUrls": []
   }
 }

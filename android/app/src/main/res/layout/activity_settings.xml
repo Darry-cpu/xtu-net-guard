@@ -220,6 +220,58 @@
                     android:background="@color/xtu_stroke" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/swFluidCloud"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="8dp"
+                    android:text="实时活动胶囊（流体云 / 超级岛）"
+                    android:textColor="@color/xtu_text_primary"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="6dp"
+                    android:text="适配 OPPO 流体云、小米超级岛与 Android 16+ 实时活动，状态栏胶囊静默显示连网状态与本月流量"
+                    android:textColor="@color/xtu_text_muted"
+                    android:textSize="12sp" />
+
+                <LinearLayout
+                    android:id="@+id/rowFluidCloudPermission"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingTop="6dp"
+                    android:paddingBottom="10dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/tvFluidCloudStatus"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="流体云授权状态检测中..."
+                        android:textColor="@color/xtu_primary"
+                        android:textSize="12sp" />
+
+                    <ImageView
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:contentDescription="open"
+                        android:src="@drawable/ic_chevron_right" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/xtu_stroke" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/swHapticFeedback"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

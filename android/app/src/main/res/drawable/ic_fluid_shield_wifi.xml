@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Refined shield contour with crisp Wi-Fi arcs for Fluid Cloud & status bar -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,2.5L4.5,5.6V11.3C4.5,16.1 7.7,20.3 12,21.8C16.3,20.3 19.5,16.1 19.5,11.3V5.6L12,2.5Z"
+        android:strokeWidth="1.9"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M8.1,10.6C9.2,9.6 10.5,9.1 12,9.1C13.5,9.1 14.8,9.6 15.9,10.6"
+        android:strokeWidth="1.7"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M9.8,13.1C10.4,12.5 11.2,12.2 12,12.2C12.8,12.2 13.6,12.5 14.2,13.1"
+        android:strokeWidth="1.7"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,14.6A1.25,1.25 0 1,0 12,17.1A1.25,1.25 0 1,0 12,14.6Z" />
+</vector>

@@ -66,6 +66,10 @@ class SettingsRepository(context: Context) {
         get() = prefs.getBoolean(KEY_PERSISTENT_NOTIF, false)
         set(value) = prefs.edit().putBoolean(KEY_PERSISTENT_NOTIF, value).apply()
 
+    var fluidCloudEnabled: Boolean
+        get() = prefs.getBoolean(KEY_FLUID_CLOUD_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_FLUID_CLOUD_ENABLED, value).apply()
+
     var lastSessionId: String
         get() = prefs.getString(KEY_LAST_SESSION_ID, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_LAST_SESSION_ID, value).apply()
@@ -259,6 +263,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_IGNORED_UPDATE_TAG = "ignored_update_tag"
         private const val KEY_MANUAL_OFFLINE_LOCK = "manual_offline_lock"
         private const val KEY_PERSISTENT_NOTIF = "persistent_notif"
+        private const val KEY_FLUID_CLOUD_ENABLED = "fluid_cloud_enabled"
         private const val KEY_LAST_SESSION_ID = "last_session_id"
         private const val KEY_LAST_STATUS_TITLE = "last_status_title"
         private const val KEY_LAST_STATUS_DETAIL = "last_status_detail"

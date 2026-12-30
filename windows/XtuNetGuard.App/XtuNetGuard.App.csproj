@@ -11,7 +11,7 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <AssemblyName>XtuNetGuard</AssemblyName>
     <RootNamespace>XtuNetGuard.App</RootNamespace>
-    <Version>1.0.8</Version>
+    <Version>1.0.9</Version>
     <Product>XTU Net Guard</Product>
   </PropertyGroup>
 

@@ -20,6 +20,7 @@ import cn.xtu.netguard.core.update.UpdateCheckResult
 import cn.xtu.netguard.core.util.ConfigSyncCodec
 import cn.xtu.netguard.core.util.SyncPayload
 import cn.xtu.netguard.service.AppUpdateChecker
+import cn.xtu.netguard.service.FluidCloudHelper
 import cn.xtu.netguard.service.NetGuardService
 import cn.xtu.netguard.service.StatusWidgetProvider
 import kotlinx.coroutines.launch
@@ -34,6 +35,9 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var etPassword: TextInputEditText
     private lateinit var swScreenOnHeartbeat: MaterialSwitch
     private lateinit var swPersistentNotif: MaterialSwitch
+    private lateinit var swFluidCloud: MaterialSwitch
+    private lateinit var rowFluidCloudPermission: View
+    private lateinit var tvFluidCloudStatus: TextView
     private lateinit var swHapticFeedback: MaterialSwitch
     private lateinit var swProtectLongestOnline: MaterialSwitch
     private lateinit var swAutoDisableMobileMab: MaterialSwitch
@@ -53,6 +57,9 @@ class SettingsActivity : AppCompatActivity() {
         etPassword = findViewById(R.id.etPassword)
         swScreenOnHeartbeat = findViewById(R.id.swScreenOnHeartbeat)
         swPersistentNotif = findViewById(R.id.swPersistentNotif)
+        swFluidCloud = findViewById(R.id.swFluidCloud)
+        rowFluidCloudPermission = findViewById(R.id.rowFluidCloudPermission)
+        tvFluidCloudStatus = findViewById(R.id.tvFluidCloudStatus)
         swHapticFeedback = findViewById(R.id.swHapticFeedback)
         swProtectLongestOnline = findViewById(R.id.swProtectLongestOnline)
         swAutoDisableMobileMab = findViewById(R.id.swAutoDisableMobileMab)
@@ -72,6 +79,37 @@ class SettingsActivity : AppCompatActivity() {
         bindActions()
     }
 
+    override fun onResume() {
+        super.onResume()
+        refreshFluidCloudStatus()
+        if (app.settings.persistentNotificationEnabled &&
+            app.settings.fluidCloudEnabled &&
+            FluidCloudHelper.canPostPromotedNotifications(this)
+        ) {
+            NetGuardService.refreshNotification(this)
+        }
+    }
+
+    private fun refreshFluidCloudStatus() {
+        val brandFeature = FluidCloudHelper.getBrandFeatureName()
+        swFluidCloud.text = if (brandFeature == "实时活动胶囊") {
+            "实时活动胶囊（流体云 / 超级岛）"
+        } else {
+            "$brandFeature · 实时活动胶囊"
+        }
+        if (!FluidCloudHelper.isSupported()) {
+            rowFluidCloudPermission.visibility = View.GONE
+            return
+        }
+        rowFluidCloudPermission.visibility = View.VISIBLE
+        val granted = FluidCloudHelper.canPostPromotedNotifications(this)
+        tvFluidCloudStatus.text = if (granted) {
+            "系统$brandFeature / 实时活动已授权（点此管理）"
+        } else {
+            "未开启系统$brandFeature / 实时活动权限 · 点此去开启"
+        }
+    }
+
     private fun loadValues() {
         val creds = app.secureStore.loadCredentials()
         if (creds != null) {
@@ -80,11 +118,13 @@ class SettingsActivity : AppCompatActivity() {
         }
         swScreenOnHeartbeat.isChecked = app.settings.screenOnHeartbeatEnabled
         swPersistentNotif.isChecked = app.settings.persistentNotificationEnabled
+        swFluidCloud.isChecked = app.settings.fluidCloudEnabled
         swHapticFeedback.isChecked = app.settings.hapticFeedbackEnabled
         swProtectLongestOnline.isChecked = app.settings.protectLongestOnlineEnabled
         swAutoDisableMobileMab.isChecked = app.settings.autoDisableMobileMab
         swAutoCloseWifiOnSelfKick.isChecked = app.settings.autoCloseWifiAfterSelfKick
         etServiceOverride.setText(app.settings.serviceOverride)
+        refreshFluidCloudStatus()
         refreshLogs()
     }
 
@@ -126,6 +166,27 @@ class SettingsActivity : AppCompatActivity() {
             } else {
                 app.settings.persistentNotificationEnabled = false
                 runCatching { NetGuardService.stop(this) }
+            }
+        }
+
+        swFluidCloud.setOnCheckedChangeListener { v, isChecked ->
+            HapticHelper.toggle(v, isChecked)
+            app.settings.fluidCloudEnabled = isChecked
+            val brandFeature = FluidCloudHelper.getBrandFeatureName()
+            if (isChecked && FluidCloudHelper.isSupported() && !FluidCloudHelper.canPostPromotedNotifications(this)) {
+                Toast.makeText(this, "请在系统通知设置中允许「$brandFeature / 实时活动」", Toast.LENGTH_LONG).show()
+            }
+            if (app.settings.persistentNotificationEnabled) {
+                NetGuardService.refreshNotification(this)
+            }
+            refreshFluidCloudStatus()
+        }
+
+        rowFluidCloudPermission.setOnClickListener {
+            HapticHelper.click(it)
+            val brandFeature = FluidCloudHelper.getBrandFeatureName()
+            if (!FluidCloudHelper.openPromotionSettings(this)) {
+                Toast.makeText(this, "请在系统设置 -> 通知与状态栏 -> $brandFeature 中开启本应用", Toast.LENGTH_LONG).show()
             }
         }
 

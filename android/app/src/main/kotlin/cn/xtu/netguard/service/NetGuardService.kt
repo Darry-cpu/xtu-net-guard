@@ -1,6 +1,7 @@
 package cn.xtu.netguard.service
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
@@ -8,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -20,7 +22,9 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import cn.xtu.netguard.R
 import cn.xtu.netguard.XtuNetGuardApp
+import cn.xtu.netguard.core.model.HandoverMode
 import cn.xtu.netguard.core.model.HandoverTrigger
+import cn.xtu.netguard.net.LocalTrafficMonitor
 import cn.xtu.netguard.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -87,7 +91,8 @@ class NetGuardService : Service() {
     }
 
     private fun startForegroundSafe(): Boolean {
-        val notif = buildNotification(app.settings.lastStatusTitle, app.settings.lastStatusDetail)
+        val snap = app.coordinator.snapshot.value
+        val notif = buildNotification(snap.uiState, snap.title, snap.detail)
         return runCatching {
             val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
@@ -108,8 +113,8 @@ class NetGuardService : Service() {
         registerMonitors()
         scope.launch {
             app.coordinator.snapshot.collect { snap ->
-                val nm = getSystemService(android.app.NotificationManager::class.java)
-                runCatching { nm?.notify(NOTIF_ID, buildNotification(snap.title, snap.detail)) }
+                val nm = getSystemService(NotificationManager::class.java)
+                runCatching { nm?.notify(NOTIF_ID, buildNotification(snap.uiState, snap.title, snap.detail)) }
             }
         }
         if (isScreenOn()) {
@@ -121,6 +126,12 @@ class NetGuardService : Service() {
         if (intent?.action == ACTION_STOP) {
             stopSelf()
             return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_REFRESH_NOTIF) {
+            val snap = app.coordinator.snapshot.value
+            val nm = getSystemService(NotificationManager::class.java)
+            runCatching { nm?.notify(NOTIF_ID, buildNotification(snap.uiState, snap.title, snap.detail)) }
+            return START_STICKY
         }
         // Satisfy Android 12–16 per-startForegroundService contract even when service is already alive
         startForegroundSafe()
@@ -207,11 +218,26 @@ class NetGuardService : Service() {
         return pm.isInteractive
     }
 
-    private fun buildNotification(title: String, detail: String): Notification {
+    private fun buildNotification(
+        uiState: GuardUiState,
+        title: String,
+        detail: String,
+    ): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MainActivity::class.java),
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val devicesIntent = PendingIntent.getActivity(
+            this,
+            2,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(MainActivity.EXTRA_OPEN_TAB, MainActivity.TAB_DEVICES)
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val connectIntent = PendingIntent.getBroadcast(
@@ -220,14 +246,95 @@ class NetGuardService : Service() {
             Intent(this, ActionReceiver::class.java).setAction(ActionReceiver.ACTION_MANUAL_CONNECT),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+
+        val trafficSnap = app.monthlyTraffic.peekCurrent()
+        val monthBytes = trafficSnap.monthTotalBytes
+        val trafficLine = if (monthBytes > 0L) {
+            "本月 ${LocalTrafficMonitor.formatBytes(monthBytes)}"
+        } else {
+            ""
+        }
+        val trafficDetailLine = if (monthBytes > 0L) {
+            "本月已用 ${LocalTrafficMonitor.formatBytes(monthBytes)}\n下载 ${LocalTrafficMonitor.formatBytes(trafficSnap.monthRxBytes)} · 上传 ${LocalTrafficMonitor.formatBytes(trafficSnap.monthTxBytes)}"
+        } else {
+            ""
+        }
+        val modeTag = when (app.settings.handoverMode) {
+            HandoverMode.PERSONAL_SEAMLESS -> "智能无感守护"
+            HandoverMode.STRICT -> "安全确认守护"
+        }
+
+        val actionLabel = if (uiState == GuardUiState.ONLINE) "重新检测" else "一键连网"
+        val actionIconRes = if (uiState == GuardUiState.ONLINE) R.drawable.ic_fc_refresh else R.drawable.ic_fc_connect
+
+        val useFluidCloud = app.settings.fluidCloudEnabled && FluidCloudHelper.isSupported()
+        if (useFluidCloud) {
+            val chipText = FluidCloudHelper.buildChipText(uiState, title)
+            val cardTitle = when (uiState) {
+                GuardUiState.ONLINE -> "湘大校园网 · 已连通"
+                GuardUiState.PORTAL_REQUIRED -> "湘大校园网 · 待登录"
+                GuardUiState.EXTERNAL_WIFI -> "当前非湘大校园网"
+                GuardUiState.OFFLINE -> "未连接校园 Wi-Fi"
+                else -> title
+            }
+            val cardBody = when {
+                uiState == GuardUiState.ONLINE && trafficDetailLine.isNotEmpty() -> trafficDetailLine
+                uiState == GuardUiState.PORTAL_REQUIRED -> "点下方「一键连网」立即认证上网"
+                trafficLine.isNotEmpty() && detail.isNotBlank() -> "$detail · $trafficLine"
+                detail.isNotBlank() -> detail
+                else -> "校园网状态守护中"
+            }
+
+            val builder = Notification.Builder(this, XtuNetGuardApp.CHANNEL_LIVE_CLOUD)
+                .setSmallIcon(R.drawable.ic_fluid_shield_wifi)
+                .setColor(FluidCloudHelper.accentColorFor(uiState))
+                .setSubText(modeTag)
+                .setContentTitle(cardTitle)
+                .setContentText(cardBody)
+                .setShowWhen(false)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setContentIntent(openIntent)
+                .addAction(
+                    Notification.Action.Builder(
+                        Icon.createWithResource(this, actionIconRes),
+                        actionLabel,
+                        connectIntent,
+                    ).build()
+                )
+                .addAction(
+                    Notification.Action.Builder(
+                        Icon.createWithResource(this, R.drawable.ic_fc_devices),
+                        "在线设备",
+                        devicesIntent,
+                    ).build()
+                )
+
+            FluidCloudHelper.getBrandLargeIcon(this)?.let { builder.setLargeIcon(it) }
+
+            val handoverProgress = FluidCloudHelper.parseHandoverProgress(uiState, title)
+            if (handoverProgress != null) {
+                builder.setProgress(100, handoverProgress, false)
+            }
+            FluidCloudHelper.applyLiveUpdate(builder, chipText, cardBody)
+            return builder.build()
+        }
+
+        val compactContent = when {
+            uiState == GuardUiState.ONLINE && trafficLine.isNotEmpty() -> "$detail · $trafficLine"
+            trafficLine.isNotEmpty() && detail.isNotBlank() -> "$detail · $trafficLine"
+            detail.isNotBlank() -> detail
+            else -> trafficLine.ifBlank { "校园网状态守护中" }
+        }
         return NotificationCompat.Builder(this, XtuNetGuardApp.CHANNEL_STATUS)
-            .setSmallIcon(R.drawable.ic_tile_net)
+            .setSmallIcon(R.drawable.ic_fluid_shield_wifi)
             .setContentTitle("XTU Net Guard · $title")
-            .setContentText(detail)
+            .setContentText(compactContent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openIntent)
-            .addAction(R.drawable.ic_tile_net, "立即救网", connectIntent)
+            .addAction(actionIconRes, actionLabel, connectIntent)
             .build()
     }
 
@@ -235,10 +342,16 @@ class NetGuardService : Service() {
         private const val NOTIF_ID = 1001
         private const val CHECK_INTERVAL_MS = 60_000L
         const val ACTION_STOP = "cn.xtu.netguard.ACTION_STOP_SERVICE"
+        const val ACTION_REFRESH_NOTIF = "cn.xtu.netguard.ACTION_REFRESH_NOTIF"
 
         fun start(context: Context) {
             val intent = Intent(context, NetGuardService::class.java)
             context.startForegroundService(intent)
+        }
+
+        fun refreshNotification(context: Context) {
+            val intent = Intent(context, NetGuardService::class.java).setAction(ACTION_REFRESH_NOTIF)
+            runCatching { context.startService(intent) }
         }
 
         fun stop(context: Context) {

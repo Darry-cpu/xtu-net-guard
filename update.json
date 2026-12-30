@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "tagName": "v1.0.8",
-  "title": "XTU Net Guard v1.0.8 · 精准月流量监测与全端深度审计修复",
-  "publishedAt": "2026-12-29T13:52:00Z",
-  "htmlUrl": "https://github.com/Darry-cpu/xtu-net-guard/releases/tag/v1.0.8",
-  "notes": "本次更新亮点\n- 系统级精准本月校园网流量监测（双端升级）：\n  - Windows 端：新增零依赖原生 SRUM 读取器，按校园网无线（XTU-STUDENT / XTU-FREE）与有线网卡精准统计当月流量，自动排除手机热点与外部网络，并修复网卡探测切换导致的虚增问题。\n  - Android 端：支持可选「使用情况访问权限」（零定位权限）直读系统底层本月 Wi-Fi 统计，关 App / 重启不断档，同时优化零权限本地兜底计数稳定性。\n- 双端深度代码审计与 40+ 项稳定性及安全修复：\n  - 更新器加固：强制仅在具备合法 SHA-256 摘要时才启用加速镜像节点；修复竞速断流、重定向校验、释放后使用及覆盖替换异常。\n  - 多设备与防锁号：全链路串行化自助服务会话并发，加固安全确认模式预检兜底，新增 Windows 端硬熔断锁存防重试锁号，修复保护名单清理与同步口令导入。\n  - 稳定性与体验：优化 Android 主线程解耦（Keystore 缓存、无锁流量快照、弹窗生命周期防泄漏、横竖屏状态保留）与 Windows 托盘后台资源控制。",
+  "tagName": "v1.0.9",
+  "title": "XTU Net Guard v1.0.9 · 适配 OPPO 流体云与小米超级岛",
+  "publishedAt": "2026-12-30T10:33:00Z",
+  "htmlUrl": "https://github.com/Darry-cpu/xtu-net-guard/releases/tag/v1.0.9",
+  "notes": "本次更新亮点\n- 全面适配 OPPO 流体云（ColorOS 16 / 17）与小米超级岛（HyperOS 3 / 4）实时活动胶囊：\n  - 基于 Android 16+ 标准实时活动（Live Updates）接口打造，零定位权限，免商务白名单，低版本 Android 自动无害降级。\n  - 状态栏胶囊精简展示定制盾牌 + Wi-Fi 徽标与实时连接状态（已连通 / 待登录 / 连网中 / 等待倒计时 / 冷却中）。\n  - 展开卡片集成全彩圆角品牌图标、语义状态色（翠绿 / 天蓝 / 琥珀 / 警示红）、两行对齐的本月流量明细（总计 / 下载 · 上传）及独立语义图标按钮（重新检测 / 一键连网 / 在线设备）。\n  - 设置页新增品牌自适应开关与系统实时活动权限直达入口，授权返回后自动刷新上岛。\n- Windows 端版本同步对齐至 v1.0.9，与国内多节点加速更新及 SHA-256 校验体系保持一致。",
   "mirrorPrefixes": [
     "https://v6.gh-proxy.org/",
     "https://hk.gh-proxy.com/",
@@ -13,17 +13,17 @@
     "https://ghproxy.net/"
   ],
   "android": {
-    "fileName": "XTU-Net-Guard-v1.0.8-Android.apk",
-    "url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.0.8/XTU-Net-Guard-v1.0.8-Android.apk",
-    "sha256": "b06c8497e1604ef5db9ce88765f7049abcca7bb202e1ef15d18edf0aebe6298c",
-    "sizeBytes": 1880745,
+    "fileName": "XTU-Net-Guard-v1.0.9-Android.apk",
+    "url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.0.9/XTU-Net-Guard-v1.0.9-Android.apk",
+    "sha256": "e93e22e016a0e71b45cd7c7f36d1e9683752e94ac2c941347e9ea11830e17ffa",
+    "sizeBytes": 1889161,
     "domesticUrls": []
   },
   "windows": {
-    "fileName": "XTU-Net-Guard-v1.0.8-Windows-x64.zip",
-    "url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.0.8/XTU-Net-Guard-v1.0.8-Windows-x64.zip",
-    "sha256": "987d614b8e64fed1fcb0b23ef578ef94e7266aa5f96595e426d709d771f34a4a",
-    "sizeBytes": 491773,
+    "fileName": "XTU-Net-Guard-v1.0.9-Windows-x64.zip",
+    "url": "https://github.com/Darry-cpu/xtu-net-guard/releases/download/v1.0.9/XTU-Net-Guard-v1.0.9-Windows-x64.zip",
+    "sha256": "46bff3764b6a1f22e00c93340215bf6bf2b6a1567fd3bb57f6b92c36a74dacb5",
+    "sizeBytes": 491743,
     "domesticUrls": []
   }
 }
